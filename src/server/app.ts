@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { passkeyRoutes, type Verifier } from "./auth/passkeys.js";
 import { tokenRoutes } from "./auth/tokens.js";
+import { mcpRoutes } from "./mcp.js";
 import { exportRoutes } from "./routes/export.js";
 import { filesRoutes } from "./routes/files.js";
 import { notesRoutes } from "./routes/notes.js";
@@ -17,6 +18,8 @@ export function createApp(
   app.route("/api/notes", notesRoutes(deps));
   app.route("/api/export", exportRoutes(deps));
   app.route("/", filesRoutes(deps));
+
+  app.route("/mcp", mcpRoutes(deps));
 
   app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
 

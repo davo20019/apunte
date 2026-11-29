@@ -1,0 +1,177 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
+import { Hono } from "hono";
+import { z } from "zod";
+import { resolveBearer } from "./auth/principal.js";
+import type { Deps, Note, Principal } from "./types.js";
+
+type TokenPrincipal = Extract<Principal, { kind: "token" }>;
+
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const encoder = new TextEncoder();
+
+function tooLarge(body: string): boolean {
+  return encoder.encode(body).length > MAX_BODY_BYTES;
+}
+
+function ok(value: unknown): CallToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(value) }] };
+}
+
+function fail(text: string): CallToolResult {
+  return { isError: true, content: [{ type: "text", text }] };
+}
+
+function saved(note: Note): CallToolResult {
+  return ok({ id: note.id, version: note.version, title: note.title });
+}
+
+const TOO_LARGE = "Note body exceeds the 2 MB limit";
+const NOT_FOUND = "Note not found";
+
+function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
+  const server = new McpServer(
+    { name: "apunte", version: "0.1.0" },
+    { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
+  );
+  const { userId, tokenId: actor } = principal;
+
+  server.registerTool(
+    "search_notes",
+    {
+      description:
+        "Search the user's notes by full-text query. Returns up to 50 summaries and a nextCursor for the next page.",
+      inputSchema: { query: z.string(), cursor: z.string().optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query, cursor }) => {
+      const { notes, nextCursor } = await deps.notes.listNotes(userId, {
+        q: query,
+        cursor,
+        limit: 50,
+      });
+      return ok({ notes, nextCursor });
+    },
+  );
+
+  server.registerTool(
+    "get_note",
+    {
+      description: "Get one note's full Markdown body and its current version.",
+      inputSchema: { id: z.string() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id }) => {
+      const note = await deps.notes.getNote(userId, id);
+      if (!note) return fail(NOT_FOUND);
+      return ok({
+        id: note.id,
+        title: note.title,
+        body: note.body,
+        version: note.version,
+        updatedAt: note.updatedAt,
+      });
+    },
+  );
+
+  if (principal.scope !== "write") return server;
+
+  server.registerTool(
+    "create_note",
+    {
+      description: "Create a new note from a Markdown body. The title is the first line.",
+      inputSchema: { body: z.string() },
+    },
+    async ({ body }) => {
+      if (tooLarge(body)) return fail(TOO_LARGE);
+      const res = await deps.notes.saveNote(userId, {
+        id: crypto.randomUUID(),
+        body,
+        baseVersion: 0,
+        actor,
+        now: deps.now(),
+      });
+      if (!res.ok) return fail("Could not create note");
+      return saved(res.note);
+    },
+  );
+
+  server.registerTool(
+    "update_note",
+    {
+      description:
+        "Replace a note's body. Pass the version from get_note; a stale version returns a conflict with the current body and version.",
+      inputSchema: { id: z.string(), body: z.string(), version: z.number().int().min(1) },
+    },
+    async ({ id, body, version }) => {
+      if (tooLarge(body)) return fail(TOO_LARGE);
+      const res = await deps.notes.saveNote(userId, {
+        id,
+        body,
+        baseVersion: version,
+        actor,
+        now: deps.now(),
+      });
+      if (res.ok) return saved(res.note);
+      if (res.conflict.deletedAt !== null) return fail(NOT_FOUND);
+      return fail(
+        JSON.stringify({
+          error: "conflict",
+          currentBody: res.conflict.body,
+          currentVersion: res.conflict.version,
+        }),
+      );
+    },
+  );
+
+  server.registerTool(
+    "append_to_note",
+    {
+      description: "Append text to the end of a note, after a blank line.",
+      inputSchema: { id: z.string(), text: z.string() },
+    },
+    async ({ id, text }) => {
+      let base = await deps.notes.getNote(userId, id);
+      if (!base) return fail(NOT_FOUND);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const body = `${base.body}\n\n${text}`;
+        if (tooLarge(body)) return fail(TOO_LARGE);
+        const res = await deps.notes.saveNote(userId, {
+          id,
+          body,
+          baseVersion: base.version,
+          actor,
+          now: deps.now(),
+        });
+        if (res.ok) return saved(res.note);
+        if (res.conflict.deletedAt !== null) return fail(NOT_FOUND);
+        base = res.conflict;
+      }
+      return fail("Note changed while appending; try again");
+    },
+  );
+
+  return server;
+}
+
+export function mcpRoutes(deps: Deps): Hono {
+  const app = new Hono();
+
+  app.all("/", async (c) => {
+    // Bearer only: a session cookie never authenticates here.
+    const principal = await resolveBearer(c.req.header("Authorization") ?? "", deps);
+    if (!principal) return c.json({ error: "unauthorized" }, 401);
+
+    const server = buildServer(deps, principal);
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    await server.connect(transport);
+    return transport.handleRequest(c.req.raw);
+  });
+
+  return app;
+}
