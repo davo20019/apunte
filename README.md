@@ -89,7 +89,9 @@ Available MCP tools:
 - Read tokens: `search_notes`, `get_note`
 - Write tokens: `search_notes`, `get_note`, `create_note`, `update_note`, `append_to_note`
 
-You can also call the JSON API directly with the same `Authorization: Bearer <your-token>` header (`GET /api/notes`, `GET /api/notes/:id`, `PUT /api/notes/:id`, `PUT /api/files/:key`, `DELETE /api/files/:key`, `GET /files/:key`, `GET /api/export` for a zip of note text only). Deleting a file needs a write token.
+`search_notes` takes an optional `folder` (that folder and the ones below it); `create_note` and `update_note` take an optional `folder` to file the note.
+
+You can also call the JSON API directly with the same `Authorization: Bearer <your-token>` header (`GET /api/notes` with optional `q` and `folder`, `GET /api/folders`, `GET /api/notes/:id`, `PUT /api/notes/:id`, `PUT /api/files/:key`, `DELETE /api/files/:key`, `GET /files/:key`, `GET /api/export` for a zip of note text only). Deleting a file needs a write token.
 
 ## Import from other apps
 

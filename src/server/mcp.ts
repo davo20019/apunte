@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
 import { Hono } from "hono";
 import { z } from "zod";
+import { normalizeFolder } from "../shared/folder.js";
 import { isWritable, NOTE_LIMIT } from "./account.js";
 import { resolveBearer } from "./auth/principal.js";
 import type { Deps, Note, Principal } from "./types.js";
@@ -30,6 +31,9 @@ function saved(note: Note): CallToolResult {
 }
 
 const TOO_LARGE = "Note body exceeds the 2 MB limit";
+const BAD_FOLDER = "invalid_path";
+const FOLDER_HELP =
+  'A folder path like "Projects/Ideas" (segments split by "/"); empty or null means no folder.';
 const NOT_FOUND = "Note not found";
 
 function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
@@ -43,15 +47,22 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
     "search_notes",
     {
       description:
-        "Search the user's notes by full-text query. Returns up to 50 summaries and a nextCursor for the next page.",
-      inputSchema: { query: z.string(), cursor: z.string().optional() },
+        "Search the user's notes by full-text query; an empty query lists the most recently changed. Pass folder to look only in that folder and the folders below it. Returns up to 50 summaries (each with its folder as path) and a nextCursor for the next page.",
+      inputSchema: {
+        query: z.string(),
+        cursor: z.string().optional(),
+        folder: z.string().optional().describe('A folder path like "Projects/Ideas".'),
+      },
       annotations: { readOnlyHint: true },
     },
-    async ({ query, cursor }) => {
+    async ({ query, cursor, folder }) => {
+      const inFolder = folder === undefined ? null : normalizeFolder(folder);
+      if (inFolder === undefined) return fail(BAD_FOLDER);
       const { notes, nextCursor } = await deps.notes.listNotes(userId, {
         q: query,
         cursor,
         limit: 50,
+        folder: inFolder ?? undefined,
       });
       return ok({ notes, nextCursor });
     },
@@ -71,6 +82,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
         id: note.id,
         title: note.title,
         body: note.body,
+        folder: note.path,
         version: note.version,
         updatedAt: note.updatedAt,
       });
@@ -82,12 +94,18 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
   server.registerTool(
     "create_note",
     {
-      description: "Create a new note from a Markdown body. The title is the first line.",
-      inputSchema: { body: z.string() },
+      description:
+        "Create a new note from a Markdown body. The title is the first line. Optionally put it in a folder.",
+      inputSchema: {
+        body: z.string(),
+        folder: z.string().nullable().optional().describe(FOLDER_HELP),
+      },
     },
-    async ({ body }) => {
+    async ({ body, folder }) => {
       if (!(await isWritable(deps, userId))) return fail("plan_ended");
       if (tooLarge(body)) return fail(TOO_LARGE);
+      const path = folder == null ? null : normalizeFolder(folder);
+      if (path === undefined) return fail(BAD_FOLDER);
       if (
         deps.hosted &&
         (await deps.notes.getUser(userId))?.plan === "paid" &&
@@ -100,6 +118,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
         baseVersion: 0,
         actor,
         now: deps.now(),
+        path,
       });
       if (!res.ok) return fail("Could not create note");
       return saved(res.note);
@@ -110,18 +129,27 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
     "update_note",
     {
       description:
-        "Replace a note's body. Pass the version from get_note; a stale version returns a conflict with the current body and version.",
-      inputSchema: { id: z.string(), body: z.string(), version: z.number().int().min(1) },
+        "Replace a note's body. Pass the version from get_note; a stale version returns a conflict with the current body and version. Pass folder to move the note (null for no folder); leave it out to keep its folder.",
+      inputSchema: {
+        id: z.string(),
+        body: z.string(),
+        version: z.number().int().min(1),
+        folder: z.string().nullable().optional().describe(FOLDER_HELP),
+      },
     },
-    async ({ id, body, version }) => {
+    async ({ id, body, version, folder }) => {
       if (!(await isWritable(deps, userId))) return fail("plan_ended");
       if (tooLarge(body)) return fail(TOO_LARGE);
+      const path =
+        folder === undefined ? undefined : folder === null ? null : normalizeFolder(folder);
+      if (folder != null && path === undefined) return fail(BAD_FOLDER);
       const res = await deps.notes.saveNote(userId, {
         id,
         body,
         baseVersion: version,
         actor,
         now: deps.now(),
+        ...(path !== undefined ? { path } : {}),
       });
       if (res.ok) return saved(res.note);
       // The store reports a missing note as a synthetic version-0 conflict.

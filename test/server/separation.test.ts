@@ -35,6 +35,8 @@ const ROUTES: Record<string, "notes" | "files" | "settings" | "public" | "guard"
   "GET /api/notes/:id": "notes",
   "PUT /api/notes/:id": "notes",
   "DELETE /api/notes/:id": "notes",
+  "ALL /api/folders/*": "guard",
+  "GET /api/folders": "notes",
   "GET /api/export": "notes",
   "GET /api/files": "files",
   "PUT /api/files/*": "files",
@@ -72,6 +74,7 @@ const UNKNOWN = "00000000-0000-4000-8000-0000000000ff";
 const FILE_A = "private/a.txt";
 const SECRET = "xylophone";
 const BODY_A = `# Alpha plans\n${SECRET} zebra`;
+const FOLDER_A = `Shared/${SECRET}`;
 const FILE_A_TEXT = `${SECRET} file of A`;
 
 interface ToolResult {
@@ -91,6 +94,7 @@ async function world() {
     actor: "owner",
     source: "notion",
     sourceRef: "ref-a",
+    path: FOLDER_A,
     now,
   });
   const fileBytes = new TextEncoder().encode(FILE_A_TEXT);
@@ -271,6 +275,38 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
         const res = await clean(req(w, cred, "GET", path));
         expect(res.status).toBe(200);
         expect(JSON.parse(res.text)).toEqual({ notes: [], nextCursor: null });
+      }
+      await w.expectAUnchanged();
+    });
+
+    it("folders: A's folders are never listed, and filtering by one finds nothing", async () => {
+      const w = await world();
+      const folders = await clean(req(w, cred, "GET", "/api/folders"));
+      expect(folders.status).toBe(200);
+      expect(JSON.parse(folders.text)).toEqual({ folders: [] });
+      for (const folder of ["Shared", FOLDER_A]) {
+        const q = encodeURIComponent(folder);
+        for (const path of [`/api/notes?folder=${q}`, `/api/notes?folder=${q}&q=${SECRET}`]) {
+          const res = await clean(req(w, cred, "GET", path));
+          expect(JSON.parse(res.text)).toEqual({ notes: [], nextCursor: null });
+        }
+      }
+      // B's own folder of the same name holds only B's note.
+      if (canWrite) {
+        const put = await clean(
+          req(w, cred, "PUT", `/api/notes/${UNKNOWN}`, {
+            body: "# Mine",
+            version: 0,
+            path: "Shared",
+          }),
+        );
+        expect(put.status).toBe(200);
+        const mine = await clean(req(w, cred, "GET", "/api/folders"));
+        expect(JSON.parse(mine.text)).toEqual({ folders: [{ path: "Shared", count: 1 }] });
+        const list = await clean(req(w, cred, "GET", "/api/notes?folder=Shared"));
+        expect(
+          (JSON.parse(list.text) as { notes: { id: string }[] }).notes.map((n) => n.id),
+        ).toEqual([UNKNOWN]);
       }
       await w.expectAUnchanged();
     });
@@ -463,10 +499,15 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
       }
       const token = w.b[cred];
 
-      for (const query of [SECRET, "Alpha", "zebra"]) {
-        const found = await tool(w, token, "search_notes", { query });
-        expect(found.isError).toBeFalsy();
-        expect(JSON.parse(found.content[0]?.text ?? "")).toEqual({ notes: [], nextCursor: null });
+      for (const query of [SECRET, "Alpha", "zebra", ""]) {
+        for (const folder of [undefined, "Shared", FOLDER_A]) {
+          const found = await tool(w, token, "search_notes", {
+            query,
+            ...(folder ? { folder } : {}),
+          });
+          expect(found.isError).toBeFalsy();
+          expect(JSON.parse(found.content[0]?.text ?? "")).toEqual({ notes: [], nextCursor: null });
+        }
       }
 
       const got = await tool(w, token, "get_note", { id: NOTE_A });

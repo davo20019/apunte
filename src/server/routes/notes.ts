@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { normalizeFolder } from "../../shared/folder.js";
 import { NOTE_LIMIT, requireWritable } from "../account.js";
 import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
 import type { Deps, Principal, SaveNoteInput } from "../types.js";
@@ -16,10 +17,13 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     const principal = c.get("principal");
     const q = c.req.query("q") || undefined;
     const cursor = c.req.query("cursor") || undefined;
+    const folder = normalizeFolder(c.req.query("folder") ?? "");
+    if (folder === undefined) return c.json({ error: "invalid_path" }, 400);
     const result = await deps.notes.listNotes(principal.userId, {
       q,
       cursor,
       limit: LIST_PAGE_SIZE,
+      folder: folder ?? undefined,
     });
     return c.json(result);
   });
@@ -109,8 +113,12 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
 
     // Import metadata: write tokens (the import scripts) and sessions (the in-app importer).
     if (principal.kind === "session" || principal.scope === "write") {
-      if (data.path === null || typeof data.path === "string") {
-        input.path = data.path;
+      if (data.path === null) {
+        input.path = null;
+      } else if (typeof data.path === "string") {
+        const path = normalizeFolder(data.path);
+        if (path === undefined) return c.json({ error: "invalid_path" }, 400);
+        input.path = path;
       }
       if (data.source === null || typeof data.source === "string") {
         input.source = data.source;
@@ -150,5 +158,15 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     return c.body(null, 204);
   });
 
+  return app;
+}
+
+export function foldersRoutes(deps: Deps): Hono<{ Variables: { principal: Principal } }> {
+  const app = new Hono<{ Variables: { principal: Principal } }>();
+  app.use("*", requireAuth(deps));
+  app.get("/", async (c) => {
+    const folders = await deps.notes.listFolders(c.get("principal").userId);
+    return c.json({ folders });
+  });
   return app;
 }

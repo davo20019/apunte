@@ -237,4 +237,67 @@ describe("MCP endpoint", () => {
     );
     expect(Array.isArray(quoted.notes)).toBe(true);
   });
+  it("search_notes takes a folder, and create_note and update_note set one", async () => {
+    const { app, deps, userId, readToken, writeToken } = await testApp();
+    const inWork = parse<{ id: string }>(
+      await call(app, writeToken, "create_note", {
+        body: "Plan\n\nbeets",
+        folder: " Work/ Ideas/",
+      }),
+    );
+    const loose = parse<{ id: string }>(
+      await call(app, writeToken, "create_note", { body: "Loose\n\nbeets" }),
+    );
+    expect((await deps.notes.getNote(userId, inWork.id))?.path).toBe("Work/Ideas");
+    expect((await deps.notes.getNote(userId, loose.id))?.path).toBeNull();
+
+    const listed = parse<{ notes: { id: string; path: string | null }[] }>(
+      await call(app, readToken, "search_notes", { query: "", folder: "Work" }),
+    );
+    expect(listed.notes.map((n) => [n.id, n.path])).toEqual([[inWork.id, "Work/Ideas"]]);
+    const searched = parse<{ notes: { id: string }[] }>(
+      await call(app, readToken, "search_notes", { query: "beets", folder: "Work/Ideas" }),
+    );
+    expect(searched.notes.map((n) => n.id)).toEqual([inWork.id]);
+    const everywhere = parse<{ notes: { id: string }[] }>(
+      await call(app, readToken, "search_notes", { query: "beets" }),
+    );
+    expect(everywhere.notes).toHaveLength(2);
+
+    const got = parse<{ folder: string | null; version: number }>(
+      await call(app, readToken, "get_note", { id: inWork.id }),
+    );
+    expect(got.folder).toBe("Work/Ideas");
+
+    // Leaving folder out keeps it; a string moves it; null clears it.
+    parse(
+      await call(app, writeToken, "update_note", { id: inWork.id, body: "Plan\n\nv2", version: 1 }),
+    );
+    expect((await deps.notes.getNote(userId, inWork.id))?.path).toBe("Work/Ideas");
+    parse(
+      await call(app, writeToken, "update_note", {
+        id: inWork.id,
+        body: "Plan",
+        version: 2,
+        folder: "Home",
+      }),
+    );
+    expect((await deps.notes.getNote(userId, inWork.id))?.path).toBe("Home");
+    parse(
+      await call(app, writeToken, "update_note", {
+        id: inWork.id,
+        body: "Plan",
+        version: 3,
+        folder: null,
+      }),
+    );
+    expect((await deps.notes.getNote(userId, inWork.id))?.path).toBeNull();
+
+    const bad = await call(app, writeToken, "create_note", { body: "x", folder: "../up" });
+    expect(bad.result?.isError).toBe(true);
+    expect(bad.result?.content[0]?.text).toBe("invalid_path");
+    const badSearch = await call(app, readToken, "search_notes", { query: "", folder: ".." });
+    expect(badSearch.result?.isError).toBe(true);
+    expect(await deps.notes.countNotes(userId)).toBe(2);
+  });
 });

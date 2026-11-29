@@ -95,6 +95,8 @@ A note is markdown text. The title is its first line. Each note has a version nu
 
 Saving sends the version the writer last saw. If someone else saved in between — you on another device, or an agent — the server refuses and returns its copy. Nothing is merged and nothing is overwritten silently: the web app keeps your text as a separate "conflict copy".
 
+A note can sit in a folder: its `path`, like `Projects/Ideas`. Folders are not stored on their own; they are the distinct paths, so a folder exists while a note is in it. The server normalizes every path it stores.
+
 Deleting is soft. Ids are made by the client. Together with versions, this leaves room for offline sync later without reshaping the data.
 
 ### Web app
@@ -127,7 +129,7 @@ Each user creates tokens in settings. A token is read-only or read-write, is sho
 A token works on two doors with the same rules:
 
 - the JSON API, as a bearer token;
-- an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, with tools to search, read, create, update and append to notes.
+- an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, with tools to search (optionally in a folder), read, create, update (optionally moving to a folder) and append to notes.
 
 Tokens cannot delete notes or files, create other tokens or touch login. Every note records who changed it last, and the app marks notes last changed by an agent. Agent saves go through the same version check as yours.
 
@@ -238,6 +240,6 @@ test/                server, web, script and end-to-end tests
 ## What is deliberately left out
 
 - Offline writing and sync. The data model allows for it; the app does not do it yet.
-- Rich-text editing, tags, folders, sharing, teams.
+- Rich-text editing, tags, sharing, teams.
 - End-to-end encryption.
 - A native mobile app.

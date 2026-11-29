@@ -5,7 +5,7 @@ import { hostedRoutes } from "./hosted/index.js";
 import { mcpRoutes } from "./mcp.js";
 import { exportRoutes } from "./routes/export.js";
 import { filesRoutes } from "./routes/files.js";
-import { notesRoutes } from "./routes/notes.js";
+import { foldersRoutes, notesRoutes } from "./routes/notes.js";
 import type { Deps, Principal } from "./types.js";
 
 const SECURITY_HEADERS = [
@@ -30,6 +30,7 @@ export function createApp(
   app.route("/api/auth", passkeyRoutes(deps, opts?.verifier));
   app.route("/api/tokens", tokenRoutes(deps));
   app.route("/api/notes", notesRoutes(deps));
+  app.route("/api/folders", foldersRoutes(deps));
   app.route("/api/export", exportRoutes(deps));
   app.route("/", filesRoutes(deps));
 

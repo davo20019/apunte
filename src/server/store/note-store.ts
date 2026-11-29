@@ -21,8 +21,11 @@ export interface NoteStore {
   countNotes(userId: string): Promise<number>;
   listNotes(
     userId: string,
-    opts: { q?: string; cursor?: string; limit: number },
+    // folder: that folder and every folder below it.
+    opts: { q?: string; cursor?: string; limit: number; folder?: string },
   ): Promise<{ notes: NoteSummary[]; nextCursor: string | null }>;
+  // Each folder that holds live notes, with how many it holds directly.
+  listFolders(userId: string): Promise<{ path: string; count: number }[]>;
   getNote(userId: string, id: string): Promise<Note | null>;
   getNoteAny(userId: string, id: string): Promise<Note | null>;
   saveNote(userId: string, input: SaveNoteInput): Promise<SaveResult>;

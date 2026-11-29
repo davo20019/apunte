@@ -263,10 +263,16 @@ export class D1NoteStore implements NoteStore {
 
   async listNotes(
     userId: string,
-    opts: { q?: string; cursor?: string; limit: number },
+    opts: { q?: string; cursor?: string; limit: number; folder?: string },
   ): Promise<{ notes: NoteSummary[]; nextCursor: string | null }> {
     const limit = Math.max(1, opts.limit);
     const ftsQuery = opts.q ? toFtsQuery(opts.q) : null;
+    // The folder itself, or anything under "folder/". A plain prefix compare, so "%" and "_"
+    // in a folder name mean nothing special, and it is case-sensitive like the folders are.
+    const folder = opts.folder;
+    const inFolder = (col: string) =>
+      folder === undefined ? "" : ` AND (${col} = ? OR substr(${col}, 1, length(?)) = ?)`;
+    const folderArgs = folder === undefined ? [] : [folder, `${folder}/`, `${folder}/`];
 
     if (ftsQuery) {
       const offset = opts.cursor ? decodeSearchCursor(opts.cursor) : 0;
@@ -276,11 +282,11 @@ export class D1NoteStore implements NoteStore {
             `SELECT n.*, snippet(notes_fts, 1, '', '', '…', 24) AS fts_snippet
              FROM notes_fts
              JOIN notes n ON n.rowid = notes_fts.rowid
-             WHERE notes_fts MATCH ? AND n.user_id = ? AND n.deleted_at IS NULL
+             WHERE notes_fts MATCH ? AND n.user_id = ? AND n.deleted_at IS NULL${inFolder("n.path")}
              ORDER BY bm25(notes_fts) ASC, n.updated_at DESC, n.id DESC
              LIMIT ? OFFSET ?`,
           )
-          .bind(ftsQuery, userId, limit + 1, offset)
+          .bind(ftsQuery, userId, ...folderArgs, limit + 1, offset)
           .all<SearchRow>();
 
         const hasMore = results.length > limit;
@@ -299,20 +305,20 @@ export class D1NoteStore implements NoteStore {
       ? this.db
           .prepare(
             `SELECT * FROM notes
-             WHERE user_id = ? AND deleted_at IS NULL
+             WHERE user_id = ? AND deleted_at IS NULL${inFolder("path")}
                AND (updated_at < ? OR (updated_at = ? AND id < ?))
              ORDER BY updated_at DESC, id DESC
              LIMIT ?`,
           )
-          .bind(userId, decoded.updatedAt, decoded.updatedAt, decoded.id, limit + 1)
+          .bind(userId, ...folderArgs, decoded.updatedAt, decoded.updatedAt, decoded.id, limit + 1)
       : this.db
           .prepare(
             `SELECT * FROM notes
-             WHERE user_id = ? AND deleted_at IS NULL
+             WHERE user_id = ? AND deleted_at IS NULL${inFolder("path")}
              ORDER BY updated_at DESC, id DESC
              LIMIT ?`,
           )
-          .bind(userId, limit + 1);
+          .bind(userId, ...folderArgs, limit + 1);
 
     const { results } = await stmt.all<NoteRow>();
     const hasMore = results.length > limit;
@@ -322,6 +328,18 @@ export class D1NoteStore implements NoteStore {
       notes: page.map((r) => rowToSummary(r)),
       nextCursor: hasMore && last ? encodeListCursor(last.updated_at, last.id) : null,
     };
+  }
+
+  async listFolders(userId: string): Promise<{ path: string; count: number }[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT path, COUNT(*) AS count FROM notes
+         WHERE user_id = ? AND deleted_at IS NULL AND path IS NOT NULL AND path != ''
+         GROUP BY path`,
+      )
+      .bind(userId)
+      .all<{ path: string; count: number }>();
+    return results.map((r) => ({ path: r.path, count: r.count }));
   }
 
   async getNote(userId: string, id: string): Promise<Note | null> {
