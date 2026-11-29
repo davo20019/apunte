@@ -133,8 +133,9 @@ Tokens cannot delete notes or files, create other tokens or touch login. Every n
 
 ### Import and export
 
-- **Export in the app:** a zip of `.md` files.
-- **Full export script:** every note and every file, with links rewritten to work on disk. This is also how you move to another host.
+- **Export in the app:** Settings → Download all notes builds one zip in the browser: every note under `notes/` and every file under `files/`, with links rewritten to work on disk. Files are fetched a few at a time and streamed into the zip, so a full 1 GB account never has to fit in the Worker. The exporter loads only when the button is pressed.
+- **Full export script:** the same layout and the same shared code (`src/shared/export.ts`), written to a folder. This is also how you move to another host.
+- **`GET /api/export`:** a zip of note text only, kept for agents and older clients.
 - **Import in the app:** Settings → Import notes reads a Notion, Evernote (`.enex`) or Google Keep (Takeout) export in the browser and uploads it with the session, up to 500 MB at a time. The screen and its parsers load only when opened.
 - **Import scripts:** the same importers from the command line, for big exports. They keep dates, folders and attachments. Re-runs skip what is already there.
 
@@ -227,6 +228,7 @@ src/server/
     jobs.ts                                 what the cron trigger runs
     index.ts                                mounts the routes
 src/shared/import/   Notion, Evernote and Keep parsers, shared by the web app and the scripts
+src/shared/          export layout and file keys, shared by the server, the web app and the scripts
 src/web/             the web app
 scripts/             import and full export scripts, size check, e2e server
 legal/               draft terms and privacy page for a hosted install

@@ -13,7 +13,7 @@ A fast, plain-markdown notes app you host yourself.
 - **Passkey login**: sign in with fingerprint, face, Touch ID, or a security key. No passwords.
 - **Portable**: Cloudflare-specific code sits behind small interfaces (`NoteStore` and `FileStore`) so the app can move to another host without a rewrite.
 - **Agent-friendly**: scoped bearer tokens (`read` or `write`) work with both the JSON API and the `/mcp` endpoint. Tokens can never delete notes or manage auth, and agent edits are clearly marked (`✦`).
-- **Open**: export all notes from Settings as a `.zip` of `.md` files, or run the full export script for notes and attachments together.
+- **Open**: download everything from Settings as one `.zip`: your notes as `.md` files and every attached file, with links that work on disk. A command-line export does the same.
 
 ## Deploy to your own Cloudflare account
 
@@ -89,7 +89,7 @@ Available MCP tools:
 - Read tokens: `search_notes`, `get_note`
 - Write tokens: `search_notes`, `get_note`, `create_note`, `update_note`, `append_to_note`
 
-You can also call the JSON API directly with the same `Authorization: Bearer <your-token>` header (`GET /api/notes`, `GET /api/notes/:id`, `PUT /api/notes/:id`, `PUT /api/files/:key`, `DELETE /api/files/:key`, `GET /files/:key`, `GET /api/export`). Deleting a file needs a write token.
+You can also call the JSON API directly with the same `Authorization: Bearer <your-token>` header (`GET /api/notes`, `GET /api/notes/:id`, `PUT /api/notes/:id`, `PUT /api/files/:key`, `DELETE /api/files/:key`, `GET /files/:key`, `GET /api/export` for a zip of note text only). Deleting a file needs a write token.
 
 ## Import from other apps
 
@@ -119,8 +119,8 @@ Original created and updated dates are kept. Re-running is safe: notes already i
 
 ## Export your notes
 
-- **Text only (in the app):** open **Settings → Download all notes (.zip)**.
-- **Full export (notes + attached files with relative links):**
+- **In the app:** open **Settings → Download all notes (.zip)**. You get every note as a `.md` file under `notes/` and every attached file under `files/`, with links rewritten to work on disk. The zip is built in your browser.
+- **From the command line** (same layout, written to a folder):
 
   ```sh
   npm run export -- --url https://<your-worker-domain> --token <token> --out ./apunte-backup

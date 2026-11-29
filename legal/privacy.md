@@ -38,7 +38,7 @@ Apunte sends only these emails: a welcome when your account is ready, a link to 
 
 ## Export and delete, any time
 
-- **Export:** Settings → Download all notes. A script in the open-source project exports notes and files together.
+- **Export:** Settings → Download all notes gives you one zip with your notes and attached files. A script in the open-source project does the same.
 - **Delete:** Settings → Delete account.
 
 ## What happens when you delete your account
