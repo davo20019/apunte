@@ -39,7 +39,6 @@ import {
   IconSparkle,
   IconTrash,
 } from "../icons.js";
-import { renderSafeMarkdown } from "../markdown.js";
 import { listFolder, listHref, navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
 import { toggleTask } from "../tasks.js";
@@ -65,6 +64,10 @@ const FORMATS: { label: string; run: Format; Icon: typeof IconBold }[] = [
   { label: "Bold", run: toggleBold, Icon: IconBold },
   { label: "Link", run: insertLink, Icon: IconLink },
 ];
+
+// The renderer and its markdown parser load when a note is first shown, not with the app.
+const renderSafeMarkdown = (markdown: string, opts: { tasks: boolean }) =>
+  import("../markdown.js").then((m) => m.renderSafeMarkdown(markdown, opts));
 
 function previewTitle(body: string): string {
   for (const line of body.split(/\r?\n/)) {
