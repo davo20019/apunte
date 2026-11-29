@@ -119,6 +119,158 @@ function csvToTable(input: string): string {
 const LINK = /\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(\s+"[^"]*")?\)/g;
 const EXTERNAL = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|#|\/)/;
 
+// Notion's zip puts everything under one "Export-<uuid>" folder ("-Part-N" for multi-part exports).
+const WRAPPER =
+  /^Export-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-Part-\d+)?$/i;
+
+/** Drops Notion's top "Export-<uuid>" folder from a note path; nothing else changes. */
+function stripWrapper(folders: string[]): string[] {
+  return folders.length > 0 && WRAPPER.test(folders[0] as string) ? folders.slice(1) : folders;
+}
+
+const MONTHS = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+const NOTION_DATE =
+  /^([A-Za-z]+)[ \t]+(\d{1,2}),[ \t]*(\d{4})(?:[ \t]+(\d{1,2}):(\d{2})[ \t]*([AaPp])[Mm])?$/;
+
+/**
+ * Parses Notion's "April 14, 2016 2:10 PM" (English month, 12-hour clock). The export has no
+ * time zone, so the value is read as local time on the device doing the import. Undefined when
+ * the text is not in that form. Explicit on purpose: Date.parse differs between browsers.
+ */
+export function parseNotionDate(value: string): number | undefined {
+  const m = NOTION_DATE.exec(value.trim());
+  if (!m) return undefined;
+  const month = MONTHS.indexOf((m[1] as string).toLowerCase());
+  const day = Number(m[2]);
+  const year = Number(m[3]);
+  let hour = 0;
+  let minute = 0;
+  if (m[4] !== undefined) {
+    hour = Number(m[4]);
+    minute = Number(m[5]);
+    if (hour < 1 || hour > 12 || minute > 59) return undefined;
+    hour = hour % 12;
+    if ((m[6] as string).toLowerCase() === "p") hour += 12;
+  }
+  if (month < 0) return undefined;
+  const date = new Date(year, month, day, hour, minute);
+  // Reject days the month does not have (Date would roll "February 30" over into March).
+  if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) {
+    return undefined;
+  }
+  return date.getTime();
+}
+
+// A line of a page's property block: "Name: value".
+const PROPERTY_LINE = /^[^\s:#>|*`-][^:\r\n]{0,99}:(?:[ \t]|$)/;
+const CREATED_KEYS = new Set(["created", "created time"]);
+const UPDATED_KEYS = new Set(["updated", "last edited time"]);
+
+interface Dates {
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+/**
+ * Reads Created/Updated from the property block a database page starts with (the text right
+ * after its title heading) and removes those lines; other properties stay. `content` must start
+ * at the block. Only that leading block is looked at, never the rest of the body.
+ */
+function takeDates(content: string): { content: string } & Dates {
+  const block = /^(?:[^\r\n]*\S[^\r\n]*(?:\r?\n|$))+/.exec(content)?.[0];
+  if (!block) return { content };
+  const lines = block.split(/(?<=\n)/);
+  if (!lines.every((line) => PROPERTY_LINE.test(line))) return { content };
+
+  let created: number | undefined;
+  let updated: number | undefined;
+  const kept: string[] = [];
+  for (const line of lines) {
+    const colon = line.indexOf(":");
+    const key = line.slice(0, colon).trim().toLowerCase();
+    const isCreated = CREATED_KEYS.has(key);
+    const isUpdated = UPDATED_KEYS.has(key);
+    const value = isCreated || isUpdated ? parseNotionDate(line.slice(colon + 1)) : undefined;
+    if (value === undefined) {
+      kept.push(line);
+    } else if (isCreated) {
+      created ??= value;
+    } else {
+      updated ??= value;
+    }
+  }
+  if (created === undefined && updated === undefined) return { content };
+
+  const rest = content.slice(block.length);
+  let next: string;
+  if (kept.length === 0) {
+    next = rest.replace(/^(?:[ \t]*\r?\n)+/, "");
+  } else {
+    // The last kept line may have been the one without a newline before the removed ones.
+    const last = kept.length - 1;
+    const eol = /\r?\n$/.exec(lines[lines.length - 1] as string)?.[0] ?? "";
+    kept[last] = (kept[last] as string).replace(/\r?\n$/, "") + eol;
+    next = kept.join("") + rest;
+  }
+  // Only one of them: use it for both. Updated before created: use created for both.
+  const createdAt = created ?? (updated as number);
+  const updatedAt = Math.max(updated ?? createdAt, createdAt);
+  return { content: next, createdAt, updatedAt };
+}
+
+const HEADING_LINE = /^#[ \t]+.*(?:\r?\n|$)/;
+const BLANK_LINES = /^(?:[ \t]*\r?\n)+/;
+
+/**
+ * Fixes a note imported by an earlier version of planImport: drops the "Export-<uuid>" folder
+ * from its path and moves the Created/Updated property lines after its title into
+ * createdAt/updatedAt. The body is expected to start "# Title" then blank lines then the block
+ * (a second heading, kept from a file whose heading differed from its name, is allowed). Pure;
+ * returns the note unchanged (no dates) when there is nothing to fix.
+ */
+export function repairImportedNote(note: { body: string; path: string | null }): {
+  body: string;
+  path: string | null;
+  createdAt?: number;
+  updatedAt?: number;
+} {
+  const folders = stripWrapper(note.path === null ? [] : note.path.split("/"));
+  const path = note.path === null ? null : folders.length > 0 ? folders.join("/") : null;
+
+  let head = "";
+  let rest = note.body;
+  for (let i = 0; i < 2; i++) {
+    const heading = HEADING_LINE.exec(rest)?.[0];
+    if (!heading) break;
+    const blanks = BLANK_LINES.exec(rest.slice(heading.length))?.[0] ?? "";
+    head += heading + blanks;
+    rest = rest.slice(heading.length + blanks.length);
+    if (i === 0 && !HEADING_LINE.test(rest)) break;
+  }
+  if (head === "") return { body: note.body, path };
+  const taken = takeDates(rest);
+  if (taken.createdAt === undefined) return { body: note.body, path };
+  return {
+    body: head + taken.content,
+    path,
+    createdAt: taken.createdAt,
+    updatedAt: taken.updatedAt as number,
+  };
+}
+
 /** Turns the files of a Notion "Markdown & CSV" export into notes and uploads. Pure. */
 export function planImport(input: Map<string, Uint8Array>): ImportPlan {
   // NFC so names read from macOS folders match the links written in the pages.
@@ -158,7 +310,13 @@ export function planImport(input: Map<string, Uint8Array>): ImportPlan {
       const resolved = posix
         .normalize(posix.join(posix.dirname(fromPath), candidate))
         .normalize("NFC");
-      if (resolved.startsWith("../") || !files.has(resolved)) continue;
+      if (resolved.startsWith("../")) continue;
+      if (isAllCsv(resolved)) {
+        // The database's full-view CSV is skipped; point at the note made from its plain CSV.
+        const plainId = idByPath.get(`${resolved.slice(0, -8)}${resolved.slice(-4)}`);
+        if (plainId) return `/n/${plainId}`;
+      }
+      if (!files.has(resolved)) continue;
       const noteId = idByPath.get(resolved);
       if (noteId) return `/n/${noteId}`;
       if (isCsv(resolved) || isMarkdown(resolved)) return null;
@@ -178,18 +336,28 @@ export function planImport(input: Map<string, Uint8Array>): ImportPlan {
   for (const path of notePaths) {
     const id = idByPath.get(path) as string;
     const title = stripHex(stemOf(path));
-    const folders = posix.dirname(path) === "." ? [] : posix.dirname(path).split("/");
+    const folders = stripWrapper(posix.dirname(path) === "." ? [] : posix.dirname(path).split("/"));
     const notePath = folders.length > 0 ? folders.map(stripHex).join("/") : null;
     const raw = text(files.get(path) as Uint8Array);
 
     let content: string;
+    let dates: Dates = {};
     if (isMarkdown(path)) {
       content = raw;
       const newline = content.search(/\r?\n/);
       const firstLine = newline === -1 ? content : content.slice(0, newline);
       const heading = /^#[ \t]+(.*)$/.exec(firstLine);
-      if (heading?.[1]?.trim() === title) {
-        content = newline === -1 ? "" : content.slice(newline).replace(/^(?:[ \t]*\r?\n)+/, "");
+      if (heading) {
+        const afterHeading = newline === -1 ? "" : content.slice(newline).replace(BLANK_LINES, "");
+        const taken = takeDates(afterHeading);
+        if (heading[1]?.trim() === title) {
+          content = taken.content;
+        } else if (taken.createdAt !== undefined) {
+          content = `${firstLine}\n\n${taken.content}`;
+        }
+        if (taken.createdAt !== undefined) {
+          dates = { createdAt: taken.createdAt, updatedAt: taken.updatedAt as number };
+        }
       }
       content = content.replace(LINK, (whole, target: string, linkTitle: string | undefined) => {
         const rewritten = resolveTarget(path, target);
@@ -198,7 +366,7 @@ export function planImport(input: Map<string, Uint8Array>): ImportPlan {
     } else {
       content = csvToTable(raw);
     }
-    notes.push({ id, body: `# ${title}\n\n${content}`, path: notePath, sourceRef: id });
+    notes.push({ id, body: `# ${title}\n\n${content}`, path: notePath, sourceRef: id, ...dates });
   }
 
   for (const path of paths) {

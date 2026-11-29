@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runImport } from "../../scripts/import-notion";
 import { ApiClient } from "../../scripts/lib/client";
 import { type PlannedNote, planImport, readExport } from "../../scripts/lib/notion";
+import { parseNotionDate, repairImportedNote } from "../../src/shared/import/notion";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/notion-export");
 
@@ -235,6 +236,224 @@ describe("planImport", () => {
     expect(result.notes.find((n) => n !== cafe)?.body).toContain(`[c](/n/${cafe?.id})`);
   });
 });
+
+const WRAP = "Export-09460820-af50-4041-861e-b0e9ad6771b1";
+const local = (y: number, m: number, d: number, h = 0, min = 0) =>
+  new Date(y, m - 1, d, h, min).getTime();
+const one = (body: string, name = `Page ${hex(50)}.md`) => {
+  const result = planImport(new Map([[name, strToU8(body)]]));
+  return result.notes[0] as PlannedNote;
+};
+
+describe("planImport: Export-<uuid> wrapper folder", () => {
+  it("drops the wrapper from paths but keeps ids, bodies and file keys", () => {
+    for (const wrapper of [WRAP, `${WRAP.toUpperCase().replace("EXPORT", "Export")}-Part-2`]) {
+      const wrapped = planImport(
+        new Map([...exportFiles].map(([path, data]) => [`${wrapper}/${path}`, data])),
+      );
+      const plainId = toUuidHex(sha(`${wrapper}/Plain Page.md`));
+      const oldPlainId = byTitle("Plain Page")[0]?.id;
+      // The path-derived id of the page without a Notion id is from the full zip path, as before.
+      const expected = JSON.parse(
+        JSON.stringify(plan.notes).replaceAll(oldPlainId ?? "?", plainId),
+      );
+      expect(wrapped.notes).toEqual(expected);
+      expect(wrapped.files.map((f) => f.key)).toEqual(plan.files.map((f) => f.key));
+    }
+  });
+
+  it("only drops a top folder that matches exactly", () => {
+    const paths = [
+      `${WRAP}/Sub ${hex(60)}/A ${hex(61)}.md`,
+      `Export-1234/B ${hex(62)}.md`,
+      `Top/${WRAP}/C ${hex(63)}.md`,
+      `${WRAP}/D ${hex(64)}.md`,
+    ];
+    const result = planImport(new Map(paths.map((p) => [p, strToU8("x")])));
+    expect(result.notes.map((n) => n.path).sort()).toEqual(
+      ["Export-1234", "Sub", `Top/${WRAP}`, null].sort(),
+    );
+  });
+});
+
+describe("planImport: Created/Updated properties", () => {
+  it("parses dates, including 12 AM and 12 PM", () => {
+    expect(parseNotionDate("April 14, 2016 2:10 PM")).toBe(local(2016, 4, 14, 14, 10));
+    expect(parseNotionDate("January 1, 2020 12:05 AM")).toBe(local(2020, 1, 1, 0, 5));
+    expect(parseNotionDate("January 1, 2020 12:59 PM")).toBe(local(2020, 1, 1, 12, 59));
+    expect(parseNotionDate("December 31, 1999 11:59 pm")).toBe(local(1999, 12, 31, 23, 59));
+    expect(parseNotionDate("March 3, 2021")).toBe(local(2021, 3, 3));
+    for (const bad of [
+      "2016-04-14",
+      "Smarch 1, 2020 1:00 PM",
+      "February 30, 2020 1:00 PM",
+      "April 14, 2016 13:10 PM",
+      "April 14, 2016 0:10 AM",
+      "April 14, 2016 2:10",
+    ]) {
+      expect(parseNotionDate(bad)).toBeUndefined();
+    }
+  });
+
+  it("moves Created/Updated into the note and out of the body", () => {
+    const n = one(
+      "# Untitled\n\nCreated: April 14, 2016 2:10 PM\nUpdated: May 2, 2017 9:03 AM\n\nbody\n",
+      `Untitled ${hex(50)}.md`,
+    );
+    expect(n.createdAt).toBe(local(2016, 4, 14, 14, 10));
+    expect(n.updatedAt).toBe(local(2017, 5, 2, 9, 3));
+    expect(n.body).toBe("# Untitled\n\nbody\n");
+  });
+
+  it("uses Created for both when Updated is missing, and the reverse", () => {
+    const created = one("# Page\n\nCreated: April 14, 2016 12:00 PM\n\nbody\n");
+    expect(created.createdAt).toBe(local(2016, 4, 14, 12));
+    expect(created.updatedAt).toBe(created.createdAt);
+    const updated = one("# Page\n\nLast edited time: April 14, 2016 12:30 AM\n");
+    expect(updated.createdAt).toBe(local(2016, 4, 14, 0, 30));
+    expect(updated.updatedAt).toBe(updated.createdAt);
+    expect(updated.body).toBe("# Page\n\n");
+  });
+
+  it("accepts the '… time' names and uses Created when Updated is earlier", () => {
+    const n = one(
+      "# Page\n\nCreated time: June 5, 2020 3:00 PM\nLast edited time: June 4, 2020 3:00 PM\n\nx\n",
+    );
+    expect(n.createdAt).toBe(local(2020, 6, 5, 15));
+    expect(n.updatedAt).toBe(n.createdAt);
+    expect(n.body).toBe("# Page\n\nx\n");
+  });
+
+  it("keeps other properties in the block", () => {
+    const n = one(
+      "# Page\r\n\r\nCreated: April 14, 2016 2:10 PM\r\nTags: home, todo\r\nUpdated: April 15, 2016 2:10 PM\r\nStatus: Done\r\n\r\nbody\r\n",
+    );
+    expect(n.createdAt).toBe(local(2016, 4, 14, 14, 10));
+    expect(n.updatedAt).toBe(local(2016, 4, 15, 14, 10));
+    expect(n.body).toBe("# Page\n\nTags: home, todo\r\nStatus: Done\r\n\r\nbody\r\n");
+  });
+
+  it("leaves a Created line later in the body alone", () => {
+    const n = one("# Page\n\nIntro.\n\nCreated: April 14, 2016 2:10 PM\n");
+    expect(n.createdAt).toBeUndefined();
+    expect(n.updatedAt).toBeUndefined();
+    expect(n.body).toBe("# Page\n\nIntro.\n\nCreated: April 14, 2016 2:10 PM\n");
+    const mixed = one("# Page\n\nSome text\nCreated: April 14, 2016 2:10 PM\n");
+    expect(mixed.createdAt).toBeUndefined();
+    expect(mixed.body).toBe("# Page\n\nSome text\nCreated: April 14, 2016 2:10 PM\n");
+  });
+
+  it("leaves an unparseable Created line in place", () => {
+    const n = one("# Page\n\nCreated: yesterday\n\nx\n");
+    expect(n.createdAt).toBeUndefined();
+    expect(n.body).toBe("# Page\n\nCreated: yesterday\n\nx\n");
+  });
+
+  it("reads the block after a heading that differs from the file name", () => {
+    const n = one("# Full title\n\nCreated: April 14, 2016 2:10 PM\n\nx\n", `Short ${hex(50)}.md`);
+    expect(n.createdAt).toBe(local(2016, 4, 14, 14, 10));
+    expect(n.body).toBe("# Short\n\n# Full title\n\nx\n");
+  });
+
+  it("leaves the fixture notes without dates", () => {
+    for (const n of plan.notes) expect(n.createdAt).toBeUndefined();
+  });
+});
+
+describe("planImport: links to a database's _all.csv", () => {
+  it("resolves to the note made from the plain CSV", () => {
+    const result = planImport(
+      new Map([
+        [`${WRAP}/Page ${hex(70)}.md`, strToU8(`[db](Herencia%20${hex(71)}_all.csv)`)],
+        [`${WRAP}/Herencia ${hex(71)}.csv`, strToU8("Name\nA\n")],
+        [`${WRAP}/Herencia ${hex(71)}_all.csv`, strToU8("Name,Created\nA,x\n")],
+        [`${WRAP}/Other ${hex(72)}.md`, strToU8(`[gone](Lonely%20${hex(73)}_all.csv)`)],
+        [`${WRAP}/Lonely ${hex(73)}_all.csv`, strToU8("Name\n")],
+      ]),
+    );
+    const page = result.notes.find((n) => n.id === uuid(70));
+    expect(page?.body).toBe(`# Page\n\n[db](/n/${uuid(71)})`);
+    // No plain CSV note: the link stays as it was.
+    expect(result.notes.find((n) => n.id === uuid(72))?.body).toBe(
+      `# Other\n\n[gone](Lonely%20${hex(73)}_all.csv)`,
+    );
+    expect(result.files).toHaveLength(0);
+  });
+
+  it("resolves the fixture's Tasks _all.csv link", () => {
+    const result = planImport(
+      new Map([...exportFiles, ["Link.md", strToU8(`[t](Tasks%20${hex(6)}_all.csv)`)]]),
+    );
+    expect(result.notes.find((n) => n.body.startsWith("# Link\n"))?.body).toBe(
+      `# Link\n\n[t](/n/${ID.tasks})`,
+    );
+  });
+});
+
+describe("repairImportedNote", () => {
+  it("strips the wrapper folder and moves the dates out of the body", () => {
+    const fixed = repairImportedNote({
+      body: "# Untitled\n\nCreated: April 14, 2016 2:10 PM\nTags: a\nUpdated: April 14, 2016 2:15 PM\n\nbody\n",
+      path: `${WRAP}/Work/Projects`,
+    });
+    expect(fixed).toEqual({
+      body: "# Untitled\n\nTags: a\n\nbody\n",
+      path: "Work/Projects",
+      createdAt: local(2016, 4, 14, 14, 10),
+      updatedAt: local(2016, 4, 14, 14, 15),
+    });
+  });
+
+  it("turns a path that was only the wrapper into null", () => {
+    const fixed = repairImportedNote({
+      body: "# T\n\nUpdated: April 14, 2016 12:00 AM\n\nbody\n",
+      path: `${WRAP}-Part-3`,
+    });
+    expect(fixed).toEqual({
+      body: "# T\n\nbody\n",
+      path: null,
+      createdAt: local(2016, 4, 14),
+      updatedAt: local(2016, 4, 14),
+    });
+  });
+
+  it("handles the second heading kept from a renamed file", () => {
+    const fixed = repairImportedNote({
+      body: "# Short\n\n# Full title\n\nCreated: April 14, 2016 2:10 PM\n\nx\n",
+      path: null,
+    });
+    expect(fixed.body).toBe("# Short\n\n# Full title\n\nx\n");
+    expect(fixed.createdAt).toBe(local(2016, 4, 14, 14, 10));
+  });
+
+  it("leaves a note with nothing to fix unchanged, with no dates", () => {
+    for (const note of [
+      { body: "# T\n\nIntro.\n\nCreated: April 14, 2016 2:10 PM\n", path: "Work" },
+      { body: "No heading\nCreated: April 14, 2016 2:10 PM\n", path: null },
+      { body: "# T\n\nStatus: Done\n", path: "Export-nope/Work" },
+    ]) {
+      expect(repairImportedNote(note)).toEqual(note);
+    }
+  });
+
+  it("gives the same result as the new planner on the old planner's output", () => {
+    const raw = "# Untitled\n\nCreated: April 14, 2016 2:10 PM\nStatus: Open\n\nbody\n";
+    const fresh = planImport(
+      new Map([[`${WRAP}/Db ${hex(80)}/Untitled ${hex(81)}.md`, strToU8(raw)]]),
+    ).notes[0] as PlannedNote;
+    const repaired = repairImportedNote({ body: raw, path: `${WRAP}/Db` });
+    expect(repaired).toEqual({
+      body: fresh.body,
+      path: fresh.path,
+      createdAt: fresh.createdAt,
+      updatedAt: fresh.updatedAt,
+    });
+  });
+});
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
+const toUuidHex = (h: string) =>
+  `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 
 /** A fetch that behaves like the notes and files API, backed by memory. */
 function fakeApi(token: string) {

@@ -67,6 +67,8 @@ export async function runImport(opts: ImportOptions): Promise<ImportResult> {
           path: note.path,
           source: "notion",
           sourceRef: note.sourceRef,
+          ...(note.createdAt !== undefined ? { createdAt: note.createdAt } : {}),
+          ...(note.updatedAt !== undefined ? { updatedAt: note.updatedAt } : {}),
         },
         opts.force,
       );
