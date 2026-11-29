@@ -136,6 +136,15 @@ export const api = {
     const body = await readBody(response);
     if (!response.ok) throw new ApiError(response.status, body);
   },
+  listFiles: (cursor?: string) =>
+    json<{ keys: string[]; nextCursor: string | null }>(
+      `/api/files${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    ),
+  async getFile(key: string): Promise<Uint8Array> {
+    const response = await fetch(`/files/${key}`, { credentials: "same-origin" });
+    if (!response.ok) throw new ApiError(response.status, await readBody(response));
+    return new Uint8Array(await response.arrayBuffer());
+  },
   registerOptions: (input: { setupCode?: string; name: string; email?: string }) =>
     json<{ challengeId: string; options: unknown }>("/api/auth/register/options", "POST", input),
   registerVerify: (input: {
