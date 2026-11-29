@@ -122,6 +122,10 @@ export const api = {
   trashCount: () => json<{ count: number }>("/api/trash/count"),
   trashNote: (id: string) => json<Note>(`/api/trash/${encodeURIComponent(id)}`),
   restore: (id: string) => json<Note>(`${notePath(id)}/restore`, "POST"),
+  /** Erases one note from Recently deleted, for good. */
+  eraseTrashed: (id: string) => empty(`/api/trash/${encodeURIComponent(id)}`, "DELETE"),
+  /** Erases everything in Recently deleted, for good. */
+  eraseTrash: () => json<{ deleted: number }>("/api/trash", "DELETE"),
   /** Creates an imported note with its folder, source and dates; "exists" when it is already there. */
   async importNote(
     id: string,

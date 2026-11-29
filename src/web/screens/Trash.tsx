@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, TrashedNote } from "../../server/types.js";
 import { ApiError, api, errorCode, errorText } from "../api.js";
-import { setCachedNote } from "../cache.js";
+import { dropCachedNote, setCachedNote } from "../cache.js";
 import { IconBack, IconMark } from "../icons.js";
 import { renderSafeMarkdown } from "../markdown.js";
 import { navigate } from "../router.js";
@@ -27,8 +27,13 @@ function open(e: MouseEvent, href: string) {
 export function Trash({ id, lapsed, onRestored }: TrashProps) {
   const [notes, setNotes] = useState<TrashedNote[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  // How many there are in all, for "Delete all" while only the first page is loaded.
+  const [total, setTotal] = useState<number | null>(null);
+  const [erasing, setErasing] = useState(false);
+  const [eraseError, setEraseError] = useState<string | null>(null);
   const loadingMoreRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const allDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -41,6 +46,14 @@ export function Trash({ id, lapsed, onRestored }: TrashProps) {
       })
       .catch(() => {
         if (!cancelled) setNotes((n) => n ?? []);
+      });
+    void api
+      .trashCount()
+      .then((res) => {
+        if (!cancelled) setTotal(res.count);
+      })
+      .catch(() => {
+        // The loaded list is the count then.
       });
     return () => {
       cancelled = true;
@@ -74,12 +87,40 @@ export function Trash({ id, lapsed, onRestored }: TrashProps) {
     return () => observer.disconnect();
   }, [nextCursor, loadMore]);
 
+  function forget(noteId: string) {
+    setNotes((prev) => prev?.filter((n) => n.id !== noteId) ?? null);
+    setTotal((t) => (t === null ? null : Math.max(0, t - 1)));
+  }
+
   function handleRestored(note: Note) {
-    setNotes((prev) => prev?.filter((n) => n.id !== note.id) ?? null);
+    forget(note.id);
     onRestored(note);
   }
 
+  async function handleDeleteAll() {
+    const dialog = allDialogRef.current;
+    if (!dialog) return;
+    const choice = dialog.returnValue;
+    dialog.returnValue = "";
+    if (choice !== "delete" || erasing) return;
+    setEraseError(null);
+    setErasing(true);
+    try {
+      await api.eraseTrash();
+      await Promise.all((notes ?? []).map((n) => dropCachedNote(n.id)));
+      setNotes([]);
+      setNextCursor(null);
+      setTotal(0);
+      if (id) navigate("/trash", { replace: true });
+    } catch (err) {
+      setEraseError(errorText(err, "Could not delete. Try again."));
+    } finally {
+      setErasing(false);
+    }
+  }
+
   const now = Date.now();
+  const count = notes ? (nextCursor ? Math.max(total ?? 0, notes.length) : notes.length) : 0;
 
   return (
     <>
@@ -87,10 +128,22 @@ export function Trash({ id, lapsed, onRestored }: TrashProps) {
         <header class="topbar topbar-list">
           <div class="list-header-row">
             <BackButton label="Folders" href="/folders" />
+            {count > 0 && (
+              <button
+                type="button"
+                class="btn text-danger"
+                disabled={erasing}
+                onClick={() => allDialogRef.current?.showModal()}
+              >
+                {erasing ? "Deleting…" : "Delete all"}
+              </button>
+            )}
           </div>
           <h1 class="list-heading list-heading-large">Recently deleted</h1>
         </header>
-        <p class="trash-note">Notes are erased 30 days after you delete them.</p>
+        <p class="trash-note" role={eraseError ? "alert" : undefined}>
+          {eraseError ?? "Notes are erased 30 days after you delete them."}
+        </p>
         {notes === null ? (
           <div class="list-empty">Loading…</div>
         ) : notes.length === 0 ? (
@@ -134,7 +187,13 @@ export function Trash({ id, lapsed, onRestored }: TrashProps) {
         )}
       </aside>
       {id ? (
-        <DeletedNote key={id} id={id} lapsed={lapsed} onRestored={handleRestored} />
+        <DeletedNote
+          key={id}
+          id={id}
+          lapsed={lapsed}
+          onRestored={handleRestored}
+          onErased={forget}
+        />
       ) : (
         <main class="pane-detail">
           <div class="detail-empty">
@@ -143,6 +202,20 @@ export function Trash({ id, lapsed, onRestored }: TrashProps) {
           </div>
         </main>
       )}
+      <dialog ref={allDialogRef} aria-labelledby="delete-all-title" onClose={handleDeleteAll}>
+        <h1 id="delete-all-title" class="dialog-title">
+          {count === 1 ? "Delete 1 note?" : `Delete all ${count} notes?`}
+        </h1>
+        <p class="dialog-body">They will be erased now. This can’t be undone.</p>
+        <form method="dialog" class="dialog-actions">
+          <button type="submit" value="cancel" class="btn" autofocus>
+            Cancel
+          </button>
+          <button type="submit" value="delete" class="btn danger-solid">
+            Delete all
+          </button>
+        </form>
+      </dialog>
     </>
   );
 }
@@ -156,10 +229,12 @@ function DeletedNote({
   id,
   lapsed,
   onRestored,
+  onErased,
 }: {
   id: string;
   lapsed?: boolean;
   onRestored: (note: Note) => void;
+  onErased: (id: string) => void;
 }) {
   const [note, setNote] = useState<Note | null>(null);
   const [missing, setMissing] = useState(false);
@@ -168,6 +243,7 @@ function DeletedNote({
   const [error, setError] = useState<string | null>(null);
   const [planEnded, setPlanEnded] = useState(false);
   const articleRef = useRef<HTMLElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -217,6 +293,30 @@ function DeletedNote({
     }
   }
 
+  async function handleErase() {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const choice = dialog.returnValue;
+    dialog.returnValue = "";
+    if (choice !== "delete" || busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await api.eraseTrashed(id);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) {
+        setError(errorText(err, "Could not delete. Try again."));
+        setBusy(false);
+        return;
+      }
+    }
+    await dropCachedNote(id);
+    onErased(id);
+    navigate("/trash", { replace: true });
+  }
+
+  const canRestore = !lapsed && !planEnded;
+
   return (
     <main class="pane-detail">
       <header class="topbar">
@@ -230,22 +330,31 @@ function DeletedNote({
         </button>
         <div class="topbar-spacer" />
       </header>
-      {lapsed || planEnded ? (
-        <RenewBanner text="Your plan ended. Renew to restore notes." />
-      ) : (
-        note && (
-          <div class="banner" role="status">
-            <span>{error ?? deletedLine(note.deletedAt ?? Date.now())}</span>
+      {!canRestore && <RenewBanner text="Your plan ended. Renew to restore notes." />}
+      {note && (
+        <div class="banner trash-banner" role="status">
+          <span>{error ?? deletedLine(note.deletedAt ?? Date.now())}</span>
+          <div class="banner-actions">
             <button
               type="button"
-              class="btn primary"
+              class="btn text-danger"
               disabled={busy}
-              onClick={() => void handleRestore()}
+              onClick={() => dialogRef.current?.showModal()}
             >
-              Restore
+              Delete now
             </button>
+            {canRestore && (
+              <button
+                type="button"
+                class="btn primary"
+                disabled={busy}
+                onClick={() => void handleRestore()}
+              >
+                Restore
+              </button>
+            )}
           </div>
-        )
+        </div>
       )}
       <div class="editor-wrap">
         {missing ? (
@@ -259,6 +368,20 @@ function DeletedNote({
           />
         )}
       </div>
+      <dialog ref={dialogRef} aria-labelledby="delete-now-title" onClose={handleErase}>
+        <h1 id="delete-now-title" class="dialog-title">
+          Delete this note?
+        </h1>
+        <p class="dialog-body">It will be erased now. This can’t be undone.</p>
+        <form method="dialog" class="dialog-actions">
+          <button type="submit" value="cancel" class="btn" autofocus>
+            Cancel
+          </button>
+          <button type="submit" value="delete" class="btn danger-solid">
+            Delete
+          </button>
+        </form>
+      </dialog>
     </main>
   );
 }

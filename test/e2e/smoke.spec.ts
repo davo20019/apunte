@@ -369,4 +369,37 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.getByRole("tab", { name: "Folders" }).click();
   await expect(page.getByRole("tab", { name: "All notes" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Recently deleted/ })).toHaveCount(0);
+
+  // Delete now erases one note; Delete all erases the rest.
+  await page.goto("/");
+  for (const title of ["Gone one", "Gone two"]) {
+    await page.getByRole("button", { name: "New note" }).click();
+    await editor.fill(`# ${title}\nbye`);
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await expect(page.locator(".note-row-title", { hasText: title })).toHaveCount(0);
+  }
+  await page.goto("/trash");
+  const goneOne = page.locator(".note-row", { hasText: "Gone one" });
+  await goneOne.click();
+  await expect(page.getByLabel("Deleted note")).toContainText("Gone one");
+  await page.getByRole("button", { name: "Delete now" }).click();
+  const confirm = page.getByRole("dialog");
+  await expect(confirm.getByRole("heading", { name: "Delete this note?" })).toBeVisible();
+  await expect(confirm.getByText("It will be erased now. This can’t be undone.")).toBeVisible();
+  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page).toHaveURL(/\/trash$/);
+  await expect(goneOne).toHaveCount(0);
+  await expect(page.locator(".note-row", { hasText: "Gone two" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Delete all" }).click();
+  await expect(confirm.getByRole("heading", { name: "Delete 1 note?" })).toBeVisible();
+  await confirm.getByRole("button", { name: "Delete all" }).click();
+  await expect(page.getByText("No recently deleted notes.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete all" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Folders", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "All notes" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Recently deleted/ })).toHaveCount(0);
 });

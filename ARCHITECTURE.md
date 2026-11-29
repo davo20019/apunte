@@ -100,6 +100,8 @@ A note can sit in a folder: its `path`, like `Projects/Ideas`. Folders are not s
 
 Deleting is soft: the note gets a `deleted_at` and leaves every list, search, export and agent tool. For 30 days it sits in Recently deleted (`/api/trash`), where the person can read it and restore it (`POST /api/notes/:id/restore`, which bumps the version so other devices pick it up). Only a session reaches it; tokens never see or restore deleted notes. A deleted note does not count toward the note limit, so restoring one checks the limit again.
 
+The person can also erase notes from Recently deleted at once, one (`DELETE /api/trash/:id`) or all (`DELETE /api/trash`, 500 per statement), even on an ended plan; only notes already deleted, whatever their age.
+
 Ids are made by the client. Together with versions and soft deletes, this leaves room for offline sync later without reshaping the data.
 
 **Erasing.** In both modes the worker's cron trigger (every ten minutes) erases notes deleted more than 30 days ago, up to 500 per run, so a large backlog drains over a few runs. The row goes; the search index follows through its trigger. Attached files are not touched.

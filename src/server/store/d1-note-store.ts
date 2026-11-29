@@ -1,3 +1,4 @@
+import { plainText } from "../../shared/plain.js";
 import { deriveTitle, makeSnippet } from "../title.js";
 import type {
   Note,
@@ -127,9 +128,7 @@ function rowToNote(row: NoteRow): Note {
 
 function rowToSummary(row: NoteRow, snippet?: string | null): NoteSummary {
   const cleanSnippet =
-    snippet && snippet.trim().length > 0
-      ? snippet.replace(/\s+/g, " ").trim().slice(0, 120)
-      : makeSnippet(row.body);
+    snippet && snippet.trim().length > 0 ? plainText(snippet).slice(0, 120) : makeSnippet(row.body);
   return {
     id: row.id,
     title: row.title,
@@ -580,6 +579,28 @@ export class D1NoteStore implements NoteStore {
          ) RETURNING id`,
       )
       .bind(before, Math.max(1, limit))
+      .all<{ id: string }>();
+    return results.length;
+  }
+
+  async eraseTrashedNote(userId: string, id: string): Promise<boolean> {
+    const { results } = await this.db
+      .prepare(
+        "DELETE FROM notes WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL RETURNING id",
+      )
+      .bind(id, userId)
+      .all<{ id: string }>();
+    return results.length > 0;
+  }
+
+  async eraseTrash(userId: string, limit: number): Promise<number> {
+    const { results } = await this.db
+      .prepare(
+        `DELETE FROM notes WHERE rowid IN (
+           SELECT rowid FROM notes WHERE user_id = ? AND deleted_at IS NOT NULL LIMIT ?
+         ) RETURNING id`,
+      )
+      .bind(userId, Math.max(1, limit))
       .all<{ id: string }>();
     return results.length;
   }

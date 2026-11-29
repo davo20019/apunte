@@ -43,6 +43,10 @@ export interface NoteStore {
   restoreNote(userId: string, id: string, since: number): Promise<Note | null>;
   // Erases up to `limit` notes, of any user, deleted at or before `before`. Returns how many.
   purgeTrash(before: number, limit: number): Promise<number>;
+  // Erases one of the user's deleted notes, at any age; false when it is not in their trash.
+  eraseTrashedNote(userId: string, id: string): Promise<boolean>;
+  // Erases up to `limit` of the user's deleted notes, at any age. Returns how many.
+  eraseTrash(userId: string, limit: number): Promise<number>;
   findBySourceRef(userId: string, source: string, sourceRef: string): Promise<Note | null>;
   allNotes(
     userId: string,

@@ -1456,14 +1456,20 @@ dialog[open]::backdrop {
   color: var(--bg);
 }
 
-.passkey-banner {
+.passkey-banner,
+.trash-banner {
   flex-wrap: wrap;
 }
 
-.passkey-banner .banner-actions {
+.passkey-banner .banner-actions,
+.trash-banner .banner-actions {
   display: flex;
   flex: none;
   gap: 8px;
+}
+
+.trash-banner .banner-actions {
+  margin-left: auto;
 }
 
 .settings-screen > .plan-banner {
@@ -1699,4 +1705,31 @@ dialog[open]::backdrop {
 .format-bar .icon-btn {
   flex: 1;
   max-width: 64px;
+}
+
+/* Folder and dates under a note's top bar: quiet, one line. */
+.note-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 0 24px 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.note-meta-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
 }

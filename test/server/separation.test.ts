@@ -42,6 +42,8 @@ const ROUTES: Record<string, "notes" | "files" | "settings" | "public" | "guard"
   "GET /api/trash": "notes",
   "GET /api/trash/count": "notes",
   "GET /api/trash/:id": "notes",
+  "DELETE /api/trash": "notes",
+  "DELETE /api/trash/:id": "notes",
   "GET /api/export": "notes",
   "GET /api/files": "files",
   "PUT /api/files/*": "files",
@@ -391,7 +393,7 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
       expect((await w.deps.notes.getNote(w.a.userId, NOTE_A))?.body).toBe(BODY_A);
     });
 
-    it("trash: A's deleted note is never listed, read, counted or restored", async () => {
+    it("trash: A's deleted note is never listed, read, counted, restored or erased", async () => {
       const w = await world();
       const list = await clean(req(w, cred, "GET", "/api/trash"));
       const count = await clean(req(w, cred, "GET", "/api/trash/count"));
@@ -399,17 +401,27 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
       const unknown = await clean(req(w, cred, "GET", `/api/trash/${UNKNOWN}`));
       const restore = await clean(req(w, cred, "POST", `/api/notes/${TRASHED_A}/restore`));
       const restoreUnknown = await clean(req(w, cred, "POST", `/api/notes/${UNKNOWN}/restore`));
+      const erase = await clean(req(w, cred, "DELETE", `/api/trash/${TRASHED_A}`));
+      const eraseUnknown = await clean(req(w, cred, "DELETE", `/api/trash/${UNKNOWN}`));
+      const eraseLive = await clean(req(w, cred, "DELETE", `/api/trash/${NOTE_A}`));
+      const eraseAll = await clean(req(w, cred, "DELETE", "/api/trash"));
       if (isSession) {
         expect(JSON.parse(list.text)).toEqual({ notes: [], nextCursor: null });
         expect(JSON.parse(count.text)).toEqual({ count: 0 });
         expect(read).toEqual({ status: 404, text: JSON.stringify({ error: "not_found" }) });
         expect(restore).toEqual({ status: 404, text: JSON.stringify({ error: "not_found" }) });
+        expect(erase).toEqual({ status: 404, text: JSON.stringify({ error: "not_found" }) });
+        expect(JSON.parse(eraseAll.text)).toEqual({ deleted: 0 });
       } else {
         // Agents never reach Recently deleted at all.
-        for (const res of [list, count, read, restore]) expect(res.status).toBe(403);
+        for (const res of [list, count, read, restore, erase, eraseAll]) {
+          expect(res.status).toBe(403);
+        }
       }
       expect(read).toEqual(unknown);
       expect(restore).toEqual(restoreUnknown);
+      expect(erase).toEqual(eraseUnknown);
+      expect(erase).toEqual(eraseLive);
       await w.expectAUnchanged();
     });
 
