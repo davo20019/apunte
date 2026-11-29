@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Note } from "../../server/types.js";
 import { ApiError, api, errorText } from "../api.js";
 import { dropCachedNote, getCachedNote, setCachedNote } from "../cache.js";
@@ -109,7 +109,8 @@ export function Editor({
     return saver;
   }
 
-  useEffect(() => {
+  // Before paint, so the saver exists by the time the first keystroke can land.
+  useLayoutEffect(() => {
     let cancelled = false;
     deletingRef.current = false;
     latestVersionRef.current = 0;

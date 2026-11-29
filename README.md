@@ -10,7 +10,7 @@ A fast, plain-markdown notes app you host yourself.
 
 - **Fast and calm**: opens from the on-device cache, autosaves quietly, and keeps typed text in a local draft if the connection drops.
 - **Passkey login**: sign in with fingerprint, face, Touch ID, or a security key. No passwords.
-- **Portable**: Cloudflare-specific code sits behind two small interfaces (`NoteStore` and `FileStore`) so the app can move to another host without a rewrite.
+- **Portable**: Cloudflare-specific code sits behind small interfaces (`NoteStore` and `FileStore`) so the app can move to another host without a rewrite.
 - **Agent-friendly**: scoped bearer tokens (`read` or `write`) work with both the JSON API and the `/mcp` endpoint. Tokens can never delete notes or manage auth, and agent edits are clearly marked (`✦`).
 - **Open**: export all notes from Settings as a `.zip` of `.md` files, or run the full export script for notes and attachments together.
 
@@ -88,7 +88,7 @@ Available MCP tools:
 - Read tokens: `search_notes`, `get_note`
 - Write tokens: `search_notes`, `get_note`, `create_note`, `update_note`, `append_to_note`
 
-You can also call the JSON API directly with the same `Authorization: Bearer <your-token>` header (`GET /api/notes`, `GET /api/notes/:id`, `PUT /api/notes/:id`, `PUT /api/files/:key`, `GET /files/:key`, `GET /api/export`).
+You can also call the JSON API directly with the same `Authorization: Bearer <your-token>` header (`GET /api/notes`, `GET /api/notes/:id`, `PUT /api/notes/:id`, `PUT /api/files/:key`, `DELETE /api/files/:key`, `GET /files/:key`, `GET /api/export`). Deleting a file needs a write token.
 
 ## Import from Notion
 
@@ -132,6 +132,81 @@ npm run test:scripts
 npm run build && npm run size
 npm run e2e
 ```
+
+## Hosted mode (optional)
+
+Hosted mode turns one Apunte install into a small paid service: visitors pay for a yearly subscription, create a passkey and get their own account, fully separate from every other. It adds sign-up, billing, recovery by email, per-account limits and account deletion. It is the same code with one switch turned on.
+
+**If you host Apunte for yourself, ignore this section.** With `HOSTED` unset, none of this code is loaded and nothing here needs setting up.
+
+Hosted mode needs a payment provider (Stripe) and an email service (Cloudflare Email Sending). The design is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+### Variables, secrets and bindings
+
+`wrangler.example.jsonc` has a commented block with the non-secret parts. Uncomment it in your `wrangler.jsonc` and replace the placeholders.
+
+| Name | Kind | What it is |
+|---|---|---|
+| `HOSTED` | variable | `1` switches hosted mode on. |
+| `APP_URL` | variable | The public address, for example `https://app.example.com`. Used in emails and payment redirects. |
+| `PRICE_LABEL` | variable | The price as shown on the sign-in screen, for example `$12 a year`. Display only; the amount charged is the Stripe price. |
+| `MAIL_FROM` | variable | The sending address, for example `hello@example.com`. |
+| `STRIPE_PRICE_ID` | variable | The id of the yearly price (`price_...`). |
+| `STRIPE_SECRET_KEY` | secret | Your Stripe API key. |
+| `STRIPE_WEBHOOK_SECRET` | secret | The signing secret of the webhook endpoint (`whsec_...`). |
+| `MAIL` | binding | A `send_email` binding: `"send_email": [{ "name": "MAIL" }]`. |
+| `HOSTED_FAKE` | variable | Local development only. `1` replaces Stripe and email with in-memory fakes. Honoured only when `APP_URL` is `http://localhost` or `http://127.0.0.1`. |
+
+Set the secrets with Wrangler, never in the config file:
+
+```sh
+npx wrangler secret put STRIPE_SECRET_KEY
+npx wrangler secret put STRIPE_WEBHOOK_SECRET
+```
+
+If `HOSTED=1` and anything required is missing, every request fails with `hosted_misconfigured` rather than quietly running as a self-hosted install.
+
+The owner is still created with `SETUP_CODE`, and in hosted mode the setup screen also asks for the owner's email. Once the owner exists, the setup code stops working; a lost passkey is recovered by email.
+
+### Stripe
+
+Do all of this in test mode first.
+
+1. Create one **product** with one **recurring price**, billed yearly. Put the price id in `STRIPE_PRICE_ID`.
+2. Add a **webhook endpoint** at `<APP_URL>/api/hosted/webhook` listening for:
+   - `checkout.session.completed`
+   - `invoice.paid`
+   - `customer.subscription.deleted`
+   - `charge.refunded`
+   - `charge.dispute.created`
+
+   Put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+3. Set up the **customer portal**: allow cancelling, at the end of the billing period, and allow updating the payment method. Turn on renewal reminder emails.
+4. Set your **Terms of Service URL** in Stripe's public details. Checkout requires the buyer to agree to it. Drafts to start from are in [`legal/`](legal/); have them checked before you use them.
+
+### Email
+
+Onboard the domain of `MAIL_FROM` to Cloudflare Email Sending in the same account, then add the `MAIL` binding. Apunte sends four plain-text emails: finish setting up, recovery link, plan ended, and a warning before deletion.
+
+### Cron trigger
+
+Add a trigger so the worker's scheduled job runs every ten minutes:
+
+```jsonc
+"triggers": { "crons": ["*/10 * * * *"] }
+```
+
+It sends the finish-setup email to people who paid but closed the tab, makes accounts read-only 14 days after their paid year ends, warns 7 days before deletion, and deletes accounts 90 days after they lapse.
+
+### Trying it locally
+
+```sh
+npx wrangler dev --config wrangler.example.jsonc \
+  --var HOSTED:1 --var HOSTED_FAKE:1 \
+  --var APP_URL:http://localhost:8787 --var "PRICE_LABEL:$12 a year"
+```
+
+No money moves and no email is sent: checkout is a local page with a `Pay` button.
 
 ## License
 

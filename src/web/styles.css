@@ -1194,6 +1194,10 @@ dialog[open]::backdrop {
   text-decoration: none;
 }
 
+.settings-action-row + .settings-action-row {
+  border-top: 1px solid var(--border);
+}
+
 .settings-action-row:hover {
   background: var(--surface-hover);
   text-decoration: none;
