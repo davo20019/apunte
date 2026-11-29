@@ -554,7 +554,7 @@ export function Editor({
             ref={textareaRef}
             class="editor-textarea"
             aria-label="Note content"
-            placeholder="Title"
+            placeholder={"Title\nStart writing…"}
             readOnly={readOnly}
             value={body}
             onFocus={() => setWriting(true)}
