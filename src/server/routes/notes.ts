@@ -1,0 +1,110 @@
+import { Hono } from "hono";
+import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
+import type { Deps, Principal, SaveNoteInput } from "../types.js";
+
+const MAX_NOTE_BYTES = 2 * 1024 * 1024;
+const LIST_PAGE_SIZE = 50;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principal } }> {
+  const app = new Hono<{ Variables: { principal: Principal } }>();
+
+  app.use("*", requireAuth(deps));
+
+  app.get("/", async (c) => {
+    const principal = c.get("principal");
+    const q = c.req.query("q") || undefined;
+    const cursor = c.req.query("cursor") || undefined;
+    const result = await deps.notes.listNotes(principal.userId, {
+      q,
+      cursor,
+      limit: LIST_PAGE_SIZE,
+    });
+    return c.json(result);
+  });
+
+  app.get("/:id", async (c) => {
+    const principal = c.get("principal");
+    const id = c.req.param("id");
+    const note = await deps.notes.getNote(principal.userId, id);
+    if (!note) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    return c.json(note);
+  });
+
+  app.put("/:id", requireWrite, async (c) => {
+    const principal = c.get("principal");
+    const id = c.req.param("id");
+    if (!UUID_RE.test(id)) {
+      return c.json({ error: "invalid_id" }, 400);
+    }
+
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_json" }, 400);
+    }
+    if (typeof raw !== "object" || raw === null) {
+      return c.json({ error: "invalid_input" }, 400);
+    }
+
+    const data = raw as Record<string, unknown>;
+    if (typeof data.body !== "string") {
+      return c.json({ error: "invalid_body" }, 400);
+    }
+    if (typeof data.version !== "number" || !Number.isInteger(data.version) || data.version < 0) {
+      return c.json({ error: "invalid_version" }, 400);
+    }
+
+    const byteLength = new TextEncoder().encode(data.body).byteLength;
+    if (byteLength > MAX_NOTE_BYTES) {
+      return c.json({ error: "too_large" }, 413);
+    }
+
+    const input: SaveNoteInput = {
+      id,
+      body: data.body,
+      baseVersion: data.version,
+      actor: principal.kind === "session" ? "owner" : principal.tokenId,
+      now: deps.now(),
+    };
+
+    if (principal.kind === "token" && principal.scope === "write") {
+      if (data.path === null || typeof data.path === "string") {
+        input.path = data.path;
+      }
+      if (data.source === null || typeof data.source === "string") {
+        input.source = data.source;
+      }
+      if (data.sourceRef === null || typeof data.sourceRef === "string") {
+        input.sourceRef = data.sourceRef;
+      }
+      if (typeof data.createdAt === "number" && Number.isFinite(data.createdAt)) {
+        input.createdAt = data.createdAt;
+      }
+      if (typeof data.updatedAt === "number" && Number.isFinite(data.updatedAt)) {
+        input.updatedAt = data.updatedAt;
+      }
+      if (c.req.query("force") === "1") {
+        input.force = true;
+      }
+    }
+
+    const result = await deps.notes.saveNote(principal.userId, input);
+    if (!result.ok) {
+      return c.json({ error: "conflict", note: result.conflict }, 409);
+    }
+    return c.json(result.note);
+  });
+
+  app.delete("/:id", requireSession, async (c) => {
+    const principal = c.get("principal");
+    const id = c.req.param("id");
+    await deps.notes.deleteNote(principal.userId, id, deps.now());
+    return c.body(null, 204);
+  });
+
+  return app;
+}

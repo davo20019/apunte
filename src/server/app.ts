@@ -1,11 +1,13 @@
 import { Hono } from "hono";
 import { tokenRoutes } from "./auth/tokens.js";
+import { notesRoutes } from "./routes/notes.js";
 import type { Deps, Principal } from "./types.js";
 
 export function createApp(deps: Deps): Hono<{ Variables: { principal: Principal } }> {
   const app = new Hono<{ Variables: { principal: Principal } }>();
 
   app.route("/api/tokens", tokenRoutes(deps));
+  app.route("/api/notes", notesRoutes(deps));
 
   app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
 

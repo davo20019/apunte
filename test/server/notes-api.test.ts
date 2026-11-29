@@ -1,0 +1,218 @@
+import { describe, expect, it } from "vitest";
+import type { Note, NoteSummary } from "../../src/server/types.js";
+import { testApp } from "./helpers.js";
+
+const ORIGIN = "https://apunte.example";
+const ID1 = "11111111-1111-4111-8111-111111111111";
+const ID2 = "22222222-2222-4222-8222-222222222222";
+
+describe("notes API", () => {
+  it("creates, gets, updates, and detects version conflict", async () => {
+    const { app, cookie } = await testApp();
+
+    const createRes = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Hello\nworld", version: 0 }),
+    });
+    expect(createRes.status).toBe(200);
+    const created = (await createRes.json()) as Note;
+    expect(created.id).toBe(ID1);
+    expect(created.title).toBe("Hello");
+    expect(created.body).toBe("# Hello\nworld");
+    expect(created.version).toBe(1);
+    expect(created.updatedBy).toBe("owner");
+
+    const getRes = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      headers: { Cookie: cookie },
+    });
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toEqual(created);
+
+    // Update bumps version
+    const updateRes = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Hello v2\nupdated", version: 1 }),
+    });
+    expect(updateRes.status).toBe(200);
+    const updated = (await updateRes.json()) as Note;
+    expect(updated.version).toBe(2);
+    expect(updated.title).toBe("Hello v2");
+
+    // Stale version -> 409 carrying server note
+    const conflictRes = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Stale", version: 1 }),
+    });
+    expect(conflictRes.status).toBe(409);
+    const conflictBody = (await conflictRes.json()) as { error: string; note: Note };
+    expect(conflictBody.error).toBe("conflict");
+    expect(conflictBody.note.version).toBe(2);
+    expect(conflictBody.note.body).toBe("# Hello v2\nupdated");
+  });
+
+  it("enforces read/write token scopes and session-only delete", async () => {
+    const { app, cookie, readToken, writeToken, writeTokenId } = await testApp();
+
+    // Read token PUT -> 403
+    const readPut = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${readToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Nope", version: 0 }),
+    });
+    expect(readPut.status).toBe(403);
+    expect(await readPut.json()).toEqual({ error: "read_only_token" });
+
+    // Write token PUT sets updatedBy to token id and list shows it
+    const writePut = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Agent note\ncontent", version: 0 }),
+    });
+    expect(writePut.status).toBe(200);
+    const written = (await writePut.json()) as Note;
+    expect(written.updatedBy).toBe(writeTokenId);
+
+    const listRes = await app.request(`${ORIGIN}/api/notes`, {
+      headers: { Authorization: `Bearer ${readToken}` },
+    });
+    expect(listRes.status).toBe(200);
+    const listData = (await listRes.json()) as { notes: NoteSummary[]; nextCursor: string | null };
+    expect(listData.notes[0]?.updatedBy).toBe(writeTokenId);
+
+    // Write token DELETE -> 403
+    const tokDel = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${writeToken}` },
+    });
+    expect(tokDel.status).toBe(403);
+    expect(await tokDel.json()).toEqual({ error: "session_required" });
+
+    // Session DELETE -> 204 then GET -> 404
+    const sessDel = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "DELETE",
+      headers: { Cookie: cookie, Origin: ORIGIN },
+    });
+    expect(sessDel.status).toBe(204);
+
+    const afterDel = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      headers: { Cookie: cookie },
+    });
+    expect(afterDel.status).toBe(404);
+  });
+
+  it("honours import metadata and ?force=1 for write tokens only, ignoring them for sessions", async () => {
+    const { app, cookie, writeToken } = await testApp();
+
+    // Session sending path/source/createdAt has them ignored
+    const sessPut = await app.request(`${ORIGIN}/api/notes/${ID1}?force=1`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        body: "# Session note",
+        version: 0,
+        path: "Work/Ideas",
+        source: "notion",
+        sourceRef: "ref-1",
+        createdAt: 12345,
+        updatedAt: 12346,
+      }),
+    });
+    expect(sessPut.status).toBe(200);
+    const sessNote = (await sessPut.json()) as Note;
+    expect(sessNote.path).toBeNull();
+    expect(sessNote.source).toBeNull();
+    expect(sessNote.sourceRef).toBeNull();
+    expect(sessNote.createdAt).not.toBe(12345);
+
+    // Write token stores them
+    const tokPut = await app.request(`${ORIGIN}/api/notes/${ID2}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        body: "# Imported",
+        version: 0,
+        path: "Work/Ideas",
+        source: "notion",
+        sourceRef: "ref-2",
+        createdAt: 12345,
+        updatedAt: 12346,
+      }),
+    });
+    expect(tokPut.status).toBe(200);
+    const tokNote = (await tokPut.json()) as Note;
+    expect(tokNote.path).toBe("Work/Ideas");
+    expect(tokNote.source).toBe("notion");
+    expect(tokNote.sourceRef).toBe("ref-2");
+    expect(tokNote.createdAt).toBe(12345);
+    expect(tokNote.updatedAt).toBe(12346);
+
+    // Delete ID2 then ?force=1 with write token overwrites and undeletes it
+    await app.request(`${ORIGIN}/api/notes/${ID2}`, {
+      method: "DELETE",
+      headers: { Cookie: cookie, Origin: ORIGIN },
+    });
+    const forcePut = await app.request(`${ORIGIN}/api/notes/${ID2}?force=1`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Re-imported", version: 0 }),
+    });
+    expect(forcePut.status).toBe(200);
+    const forced = (await forcePut.json()) as Note;
+    expect(forced.deletedAt).toBeNull();
+    expect(forced.title).toBe("Re-imported");
+  });
+
+  it("supports ?q= search", async () => {
+    const { app, cookie } = await testApp();
+    await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Groceries\nmilk and bread", version: 0 }),
+    });
+    await app.request(`${ORIGIN}/api/notes/${ID2}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Travel\nflights to Lima", version: 0 }),
+    });
+
+    const res = await app.request(`${ORIGIN}/api/notes?q=bread`, {
+      headers: { Cookie: cookie },
+    });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { notes: NoteSummary[] };
+    expect(data.notes.map((n) => n.id)).toEqual([ID1]);
+  });
+
+  it("Review Focus 4: rejects >2MB body with 413, saves empty body as Untitled, rejects bad UUID with 400", async () => {
+    const { app, cookie } = await testApp();
+
+    const oversized = "a".repeat(2 * 1024 * 1024 + 1);
+    const bigRes = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: oversized, version: 0 }),
+    });
+    expect(bigRes.status).toBe(413);
+    expect(await bigRes.json()).toEqual({ error: "too_large" });
+
+    const emptyRes = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "", version: 0 }),
+    });
+    expect(emptyRes.status).toBe(200);
+    const emptyNote = (await emptyRes.json()) as Note;
+    expect(emptyNote.title).toBe("Untitled");
+
+    const badIdRes = await app.request(`${ORIGIN}/api/notes/not-a-uuid`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Bad", version: 0 }),
+    });
+    expect(badIdRes.status).toBe(400);
+    expect(await badIdRes.json()).toEqual({ error: "invalid_id" });
+  });
+});
