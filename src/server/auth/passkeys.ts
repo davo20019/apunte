@@ -9,6 +9,7 @@ import {
 import { type Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { accountState, PASSKEY_LIMIT } from "../account.js";
+import { longDate, welcomeEmail } from "../hosted/emails.js";
 import {
   CLAIM_COOKIE,
   clearSecretCookie,
@@ -426,6 +427,21 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
       }
       if (registration.claimHash) clearSecretCookie(c, CLAIM_COOKIE);
       if (registration.claimHash || registration.setup) await startSession(c, userId);
+      if (firstClaim && user?.email) {
+        // A welcome that fails to send must not undo a sign-up that worked.
+        try {
+          await deps.hosted.mailer.send({
+            to: user.email,
+            ...welcomeEmail({
+              appUrl: deps.hosted.appUrl,
+              priceLabel: deps.hosted.priceLabel,
+              renewsOn: user.paidUntil ? longDate(user.paidUntil) : null,
+            }),
+          });
+        } catch (error) {
+          console.error(`welcome email: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
       return c.json({ ok: true, id: verified.id });
     }
     const userId = sessionUserId ?? (await deps.notes.ensureOwner(deps.now()));

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyEvent } from "../../src/server/hosted/billing-routes.js";
+import { longDate } from "../../src/server/hosted/emails.js";
 import { hashSecret, newSecret } from "../../src/server/hosted/links.js";
 import { claimFor, normalizeEmail } from "../../src/server/hosted/signup.js";
 import {
@@ -86,6 +87,26 @@ describe("sign-up", () => {
     });
     const user = await w.accounts.findUserByEmail("new@test.dev");
     expect(user).toMatchObject({ billingCustomerId: "cus_new", billingSubId: "sub_new" });
+
+    const welcomes = w.mailer.sent.filter((m) => m.subject === "Welcome to Apunte");
+    expect(welcomes).toHaveLength(1);
+    expect(welcomes[0]?.to).toBe("new@test.dev");
+    expect(welcomes[0]?.text).toContain(`Sign in: ${ORIGIN}`);
+    expect(welcomes[0]?.text).toContain(`renews on ${longDate(w.deps.now() + YEAR)}`);
+  });
+
+  it("a welcome email that fails to send does not undo the sign-up", async () => {
+    const co = await w.checkout("fails@test.dev");
+    w.pay(co.id, "fails");
+    const claim = cookieFrom(await welcome(co.id, co.cookie), "apunte_claim");
+    const send = vi.spyOn(w.mailer, "send").mockRejectedValueOnce(new Error("mail down"));
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const registered = await w.register(claim);
+    expect(registered.status).toBe(200);
+    expect(cookieFrom(registered, "apunte_session")).not.toBe("");
+    expect(send).toHaveBeenCalledOnce();
+    send.mockRestore();
+    quiet.mockRestore();
   });
 
   it("the checkout cookie is locked down and lasts two hours", async () => {

@@ -1,24 +1,12 @@
 import { GRACE_MS } from "../account.js";
 import type { Deps, User } from "../types.js";
-import { deleteWarningEmail, lapsedEmail } from "./emails.js";
+import { longDate as day, deleteWarningEmail, lapsedEmail } from "./emails.js";
 import { sendFinish } from "./recovery.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DELETE_AFTER_MS = 90 * DAY_MS;
 // Each store query hands back a bounded batch; one run takes at most this many.
 const MAX_BATCHES = 10;
-
-const dateFormat = new Intl.DateTimeFormat("en-US", {
-  month: "long",
-  day: "numeric",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
-// "March 3, 2027", in UTC.
-function day(ts: number): string {
-  return dateFormat.format(new Date(ts));
-}
 
 // Ends the subscription, then removes the files, then every row. The customer id
 // stays behind as a tombstone so a late billing event cannot bring the account back.
