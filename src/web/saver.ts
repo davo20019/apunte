@@ -17,10 +17,15 @@ export function createSaver(opts: {
   put: typeof api.put;
   newId: () => string;
   onStatus: (s: SaveStatus) => void;
-  onConflict: (copy: { id: string; title: string }, server: Note) => void;
+  onConflict: (copy: { id: string; title: string }, server: Note, hasNewerEdit?: boolean) => void;
   debounceMs?: number;
   retryMs?: number[];
-}): { edit(body: string): void; flush(): Promise<void>; dispose(): void } {
+}): {
+  edit(body: string): void;
+  flush(): Promise<void>;
+  waitIdle(): Promise<void>;
+  dispose(): void;
+} {
   let baseVersion = opts.baseVersion;
   let body = "";
   let revision = 0;
@@ -54,6 +59,7 @@ export function createSaver(opts: {
       opts.onStatus("Saving");
       try {
         const result = await opts.put(opts.id, sentBody, baseVersion);
+        if (disposed) return;
         if (result.ok) {
           baseVersion = result.note.version;
         } else {
@@ -61,12 +67,18 @@ export function createSaver(opts: {
           const copy = conflictCopy(sentBody, result.conflict);
           const copyId = opts.newId();
           const saved = await opts.put(copyId, copy.body, 0);
+          if (disposed) return;
           if (!saved.ok) throw new Error("Conflict copy could not be saved");
           baseVersion = result.conflict.version;
           // Preserve any edit made while either request was pending.
           if (revision === sentRevision) clearDraft(opts.id);
           else persist();
-          opts.onConflict({ id: copyId, title: copy.title }, result.conflict);
+          opts.onConflict(
+            { id: copyId, title: copy.title },
+            result.conflict,
+            revision !== sentRevision,
+          );
+          if (disposed) return;
         }
         retryIndex = 0;
         dirty = revision !== sentRevision;
@@ -77,6 +89,7 @@ export function createSaver(opts: {
           opts.onStatus("Saved");
         }
       } catch (error) {
+        if (disposed) return;
         opts.onStatus("Not saved — retrying");
         // A fresh edit is ready to send immediately, even if the older request failed.
         if (revision !== sentRevision) continue;
@@ -112,6 +125,7 @@ export function createSaver(opts: {
       schedule(opts.debounceMs ?? 1000);
     },
     flush: start,
+    waitIdle: () => active ?? Promise.resolve(),
     dispose() {
       disposed = true;
       cancelTimer();

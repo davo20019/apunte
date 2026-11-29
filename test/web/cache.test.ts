@@ -4,6 +4,7 @@ import { clear, keys } from "idb-keyval";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Note, NoteSummary } from "../../src/server/types.js";
 import {
+  clearCache,
   dropCachedNote,
   getCachedList,
   getCachedNote,
@@ -34,6 +35,20 @@ afterEach(() => {
 });
 
 describe("cache", () => {
+  it("clears the cached list, notes, and note index", async () => {
+    await setCachedList([
+      { id: "one", title: "One", path: null, updatedAt: 1, updatedBy: "owner", snippet: "text" },
+    ]);
+    await Promise.all([setCachedNote(note("one")), setCachedNote(note("two"))]);
+    expect(await getCachedList()).not.toBeNull();
+    expect(await getCachedNote("one")).toEqual(note("one"));
+    await clearCache();
+    expect(await getCachedList()).toBeNull();
+    expect(await getCachedNote("one")).toBeNull();
+    expect(await getCachedNote("two")).toBeNull();
+    expect(await keys()).toEqual([]);
+  });
+
   it("round-trips the list", async () => {
     expect(await getCachedList()).toBeNull();
     const list: NoteSummary[] = [

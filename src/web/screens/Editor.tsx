@@ -24,6 +24,8 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
   const [deleting, setDeleting] = useState(false);
 
   const saverRef = useRef<ReturnType<typeof createSaver> | null>(null);
+  const latestVersionRef = useRef(0);
+  const deletingRef = useRef(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -44,20 +46,26 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
         const res = await api.put(targetId, nextBody, version);
         if (res.ok) {
           void setCachedNote(res.note);
-          if (targetId === noteId) {
+          if (targetId === noteId && saverRef.current === saver) {
+            latestVersionRef.current = Math.max(latestVersionRef.current, res.note.version);
             setAgentTag(res.note.updatedBy !== "owner" ? res.note.updatedBy : null);
             onSavedRef.current(res.note);
-          } else {
-            onConflictCreatedRef.current(targetId);
           }
         }
         return res;
       },
       newId: () => crypto.randomUUID(),
       onStatus: (s) => setStatus(s),
-      onConflict: (copy, server) => {
+      onConflict: (copy, server, hasNewerEdit) => {
+        onConflictCreatedRef.current(copy.id);
+        if (server.deletedAt !== null) {
+          saver.dispose();
+          navigate(`/n/${copy.id}`, { replace: true });
+          return;
+        }
+        latestVersionRef.current = Math.max(latestVersionRef.current, server.version);
         void setCachedNote(server);
-        setBody(server.body);
+        if (!hasNewerEdit) setBody(server.body);
         setAgentTag(server.updatedBy !== "owner" ? server.updatedBy : null);
         setConflict(copy);
         onSavedRef.current(server);
@@ -69,6 +77,8 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
 
   useEffect(() => {
     let cancelled = false;
+    latestVersionRef.current = 0;
+    deletingRef.current = false;
     setPreview(false);
     setPreviewHtml("");
     setConflict(null);
@@ -77,6 +87,7 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
 
     const draft = loadDraft(id);
     if (draft) {
+      latestVersionRef.current = draft.baseVersion;
       setBody(draft.body);
       const saver = buildSaver(id, draft.baseVersion);
       saver.edit(draft.body);
@@ -89,7 +100,14 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
     async function load() {
       if (!draft) {
         const cached = await getCachedNote(id);
-        if (!cancelled && cached && !loadDraft(id)) {
+        if (
+          !cancelled &&
+          !deletingRef.current &&
+          cached &&
+          !loadDraft(id) &&
+          cached.version >= latestVersionRef.current
+        ) {
+          latestVersionRef.current = cached.version;
           setBody(cached.body);
           setAgentTag(cached.updatedBy !== "owner" ? cached.updatedBy : null);
           buildSaver(id, cached.version);
@@ -97,16 +115,22 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
       }
       try {
         const remote = await api.get(id);
-        if (cancelled) return;
-        void setCachedNote(remote);
-        setAgentTag(remote.updatedBy !== "owner" ? remote.updatedBy : null);
-        if (!loadDraft(id)) {
+        if (cancelled || deletingRef.current) return;
+        if (!loadDraft(id) && remote.version >= latestVersionRef.current) {
+          latestVersionRef.current = remote.version;
+          void setCachedNote(remote);
+          setAgentTag(remote.updatedBy !== "owner" ? remote.updatedBy : null);
           setBody(remote.body);
           buildSaver(id, remote.version);
         }
       } catch (err) {
-        if (cancelled) return;
-        if (err instanceof ApiError && err.status === 404 && !draft) {
+        if (cancelled || deletingRef.current) return;
+        if (
+          err instanceof ApiError &&
+          err.status === 404 &&
+          !loadDraft(id) &&
+          latestVersionRef.current === 0
+        ) {
           buildSaver(id, 0);
           textareaRef.current?.focus();
         }
@@ -205,20 +229,24 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
     const choice = dialog.returnValue;
     dialog.returnValue = "";
     if (choice !== "delete" || deleting) return;
+    deletingRef.current = true;
     setDeleting(true);
     try {
-      saverRef.current?.dispose();
+      const saver = saverRef.current;
+      saver?.dispose();
       saverRef.current = null;
-      clearDraft(id);
-      await dropCachedNote(id);
+      await saver?.waitIdle();
       try {
         await api.remove(id);
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 404)) throw err;
       }
+      clearDraft(id);
+      await dropCachedNote(id);
       onDeleted(id);
       navigate("/");
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   }

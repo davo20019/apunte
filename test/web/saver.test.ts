@@ -152,6 +152,79 @@ describe("saver", () => {
     expect(put).toHaveBeenNthCalledWith(2, "copy", "Title (conflict copy)\nkeep this", 0);
     expect(put).toHaveBeenNthCalledWith(3, "note", "newer text", 7);
     expect(onConflict).toHaveBeenCalledOnce();
+    expect(onConflict).toHaveBeenCalledWith(
+      { id: "copy", title: "Title (conflict copy)" },
+      note("server", 7),
+      true,
+    );
+    expect(loadDraft("note")).toBeNull();
+    expect(put).toHaveBeenCalledTimes(3);
+  });
+
+  it("waitIdle does not start a pending save", async () => {
+    const { saver, put } = setup();
+    saver.edit("local");
+    await saver.waitIdle();
+    expect(put).not.toHaveBeenCalled();
+    await saver.flush();
+    expect(put).toHaveBeenCalledOnce();
+  });
+
+  it.each(["conflict", "success", "failure"])(
+    "waits for a disposed in-flight PUT and ignores its %s result",
+    async (outcome) => {
+      const { saver, put, onStatus, onConflict } = setup();
+      let resolve!: (value: Awaited<ReturnType<typeof api.put>>) => void;
+      let reject!: (error: Error) => void;
+      put.mockImplementationOnce(
+        () =>
+          new Promise((done, fail) => {
+            resolve = done;
+            reject = fail;
+          }),
+      );
+      saver.edit("local");
+      const flushed = saver.flush();
+      saver.dispose();
+      const idle = vi.fn();
+      const waiting = saver.waitIdle().then(idle);
+      await Promise.resolve();
+      expect(idle).not.toHaveBeenCalled();
+      if (outcome === "failure") reject(new Error("offline"));
+      else if (outcome === "conflict") resolve({ ok: false, conflict: note() });
+      else resolve({ ok: true, note: note() });
+      await waiting;
+      await flushed;
+      await vi.advanceTimersByTimeAsync(100000);
+      expect(idle).toHaveBeenCalledOnce();
+      expect(put).toHaveBeenCalledOnce();
+      expect(onConflict).not.toHaveBeenCalled();
+      expect(onStatus.mock.calls).toEqual([["Saving"]]);
+      expect(loadDraft("note")?.body).toBe("local");
+    },
+  );
+
+  it("ignores a conflict copy result after disposal", async () => {
+    const { saver, put, onConflict, onStatus } = setup();
+    let resolve!: (value: Awaited<ReturnType<typeof api.put>>) => void;
+    put.mockResolvedValueOnce({ ok: false, conflict: note() });
+    put.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    saver.edit("local");
+    const flushed = saver.flush();
+    await Promise.resolve();
+    expect(put).toHaveBeenCalledTimes(2);
+    saver.dispose();
+    resolve({ ok: true, note: note() });
+    await saver.waitIdle();
+    await flushed;
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(onStatus.mock.calls).toEqual([["Saving"]]);
+    expect(loadDraft("note")?.body).toBe("local");
   });
 
   it("dispose cancels pending saves and retries", async () => {
