@@ -9,7 +9,7 @@ Apunte is an open-source notes app. All of it is open source, including the part
 There are two ways to use it:
 
 - **Host it yourself.** Clone the repo, deploy it to your own Cloudflare account, and you are the only user. It fits the free tier.
-- **Use the hosted one.** If you don't want to install anything, there is a hosted copy for a small yearly price. It is the same code with one switch turned on. The price is low because running it costs very little.
+- **Use the hosted one.** If you don't want to install anything, there is a hosted copy for a small yearly price. It is the same code with one switch turned on. The price is there to cover what it costs to run (payment fees, hosting, the domain) and to keep the number of users small. It is not meant to make money.
 
 The hosted version is not a separate product and has no private features. Anyone can run their own hosted Apunte the same way.
 

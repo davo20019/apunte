@@ -13,6 +13,7 @@ A private account for writing and keeping notes as plain markdown, with file att
 ## Price and renewal
 
 - The price is [PRICE] a year.
+- The price covers what it costs to run the service: payment fees, hosting and the domain. It is not set to make a profit.
 - It is a yearly subscription. It renews every year, at the same price, until you cancel.
 - You get a reminder email before each renewal.
 - Taxes may be added at checkout where the law requires it.
