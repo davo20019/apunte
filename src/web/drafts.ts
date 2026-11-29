@@ -77,3 +77,15 @@ export function listDrafts(): Draft[] {
     return [];
   }
 }
+
+// A note just started from + or the home-screen shortcut opens ready to type.
+const started = new Set<string>();
+
+export function markStarted(id: string): void {
+  started.add(id);
+}
+
+/** True, once, for a note marked as just started. */
+export function takeStarted(id: string): boolean {
+  return started.delete(id);
+}

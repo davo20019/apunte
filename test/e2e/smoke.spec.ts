@@ -65,13 +65,50 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await search.fill("");
   await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
 
-  // 6. Open the note, go offline, type more, see "Not saved — retrying", go online, see "Saved".
+  // 6. The note opens formatted. Scrolling, dragging or a long press does not start editing;
+  // a tap on a line does, with the caret on that line. Go offline, type, see "Not saved —
+  // retrying", tap Done to read it again, go online, see "Saved".
   await page.locator(".note-row", { hasText: "Hello" }).click();
+  const view = page.locator(".editor-preview");
+  await expect(view.getByRole("heading", { name: "Hello" })).toBeVisible();
+  await expect(editor).toBeHidden();
   await expect(editor).toHaveValue("# Hello\nworld");
+  await expect(page.getByRole("toolbar", { name: "Formatting" })).toHaveCount(0);
+
+  const word = await view.getByText("world").boundingBox();
+  if (!word) throw new Error("no paragraph");
+  await page.mouse.move(word.x + 4, word.y + word.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(word.x + 4, word.y + word.height / 2 + 40, { steps: 5 });
+  await page.mouse.up();
+  await page.mouse.move(word.x + 4, word.y + word.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await page.mouse.wheel(0, 200);
+  await expect(editor).toBeHidden();
+
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await view.getByText("world").click();
+  await expect(editor).toBeFocused();
+  const caretLine = () =>
+    editor.evaluate(
+      (ta: HTMLTextAreaElement) => ta.value.slice(0, ta.selectionStart).split("\n").length - 1,
+    );
+  expect(await caretLine()).toBe(1);
+  await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
 
   await context.setOffline(true);
-  await editor.fill("# Hello\nworld\noffline line");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("offline line");
+  await expect(editor).toHaveValue("# Hello\nworld\noffline line");
   await expect(page.getByText("Not saved — retrying")).toBeVisible({ timeout: 5000 });
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(editor).toBeHidden();
+  await expect(view.getByText("offline line")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit" })).toBeVisible();
 
   await context.setOffline(false);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -119,16 +156,18 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   expect(names).toContain("files/notion/bc09c2590d2502c8/pic.png");
   await expect(page.getByRole("button", { name: "Download all notes (.zip)" })).toBeEnabled();
 
-  // 9. The home-screen shortcut opens a new, empty note.
+  // 9. The home-screen shortcut opens a new, empty note, ready to type.
   await page.goto("/new");
   await expect(page).toHaveURL(/\/n\/[0-9a-f-]{36}$/);
   await expect(editor).toHaveValue("");
+  await expect(editor).toBeFocused();
 
   // 10. Sharing from another app opens the shared text as a new, saved note.
   await page.goto(
     "/share?title=Soup&text=Lentils%20and%20lemon&url=https%3A%2F%2Fexample.com%2Fsoup",
   );
   await expect(editor).toHaveValue("# Soup\n\nLentils and lemon\n\nhttps://example.com/soup");
+  await expect(editor).toBeVisible();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
   await page.getByRole("button", { name: "Back to list" }).click();
   await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
@@ -143,16 +182,17 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(editor).toHaveValue("Read later https://example.com/a");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
 
-  // 12. Tapping a checklist box in the preview ticks that exact line and saves it.
+  // 12. Tapping a checklist box in the formatted note ticks that exact line and saves it,
+  // without starting to edit.
   await page.goto("/new");
   await editor.fill("# Shopping\n- [ ] milk\n- [ ] milk\n```\n- [ ] code\n```");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Preview" }).click();
+  await page.getByRole("button", { name: "Done" }).click();
   const boxes = page.locator(".editor-preview input[type=checkbox]");
   await expect(boxes).toHaveCount(2);
   await boxes.nth(1).click();
   await expect(boxes.nth(1)).toBeChecked();
+  await expect(editor).toBeHidden();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
   const ticked = "# Shopping\n- [ ] milk\n- [x] milk\n```\n- [ ] code\n```";
   const noteUrl = `/api/notes/${page.url().split("/n/")[1]}`;
@@ -183,6 +223,12 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
     .toBe("- [ ] milk\n- [ ] eggs\ndone");
   await page.keyboard.press("ControlOrMeta+z");
   await expect(editor).not.toHaveValue("- [ ] milk\n- [ ] eggs\ndone");
+  // Escape is Done; Edit goes back to typing.
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(page.getByRole("toolbar", { name: "Formatting" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit" }).click();
+  await expect(editor).toBeFocused();
 
   // 14. Folders: move a note into a new nested folder, browse to it, start a note there.
   await page.goto("/");

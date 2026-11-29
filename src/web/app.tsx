@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, NoteSummary } from "../server/types.js";
 import { api, type MeAccount, type MeResponse } from "./api.js";
 import { getCachedList, setCachedList } from "./cache.js";
-import { saveDraft } from "./drafts.js";
+import { markStarted, saveDraft } from "./drafts.js";
 import { inFolder, setNewNoteFolder } from "./folders.js";
 import { IconMark, IconPlus } from "./icons.js";
 import { passkeyOffer } from "./passkey.js";
@@ -249,6 +249,7 @@ export function App() {
   useEffect(() => {
     if (current.screen === "new" && auth.signedIn) {
       const id = crypto.randomUUID();
+      markStarted(id);
       // A note started while a folder is open goes into that folder.
       if (!lapsed && listFolder.value) setNewNoteFolder(id, listFolder.value);
       navigate(lapsed ? listHref(listFolder.value) : `/n/${id}`, { replace: true });
