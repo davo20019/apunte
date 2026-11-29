@@ -2,6 +2,7 @@ import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/brow
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Scope, TokenInfo } from "../../server/types.js";
 import { ApiError, api, errorText, type MeAccount } from "../api.js";
+import { useBusyGuard } from "../busy.js";
 import { clearCache } from "../cache.js";
 import { clearAllDrafts } from "../drafts.js";
 import { IconBack, IconDownload, IconPlus } from "../icons.js";
@@ -54,6 +55,7 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  useBusyGuard(exporting !== null);
 
   async function refresh() {
     const [pks, toks] = await Promise.all([api.listPasskeys(), api.listTokens()]);

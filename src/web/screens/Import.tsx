@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { api } from "../api.js";
+import { useBusyGuard } from "../busy.js";
 import { IconBack } from "../icons.js";
 import { MAX_IMPORT_BYTES, readExportFile } from "../import/read.js";
 import {
@@ -40,6 +41,7 @@ export function Import({ onImported }: { onImported: () => void }) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const [problems, setProblems] = useState<string[]>([]);
   const busy = state.kind === "reading" || state.kind === "running";
+  useBusyGuard(busy);
 
   async function handleFiles(list: FileList | null) {
     const files = list ? [...list] : [];
