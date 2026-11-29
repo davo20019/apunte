@@ -1,3 +1,5 @@
+import { plainLine } from "../shared/plain.js";
+
 const MAX_TITLE_LEN = 200;
 const MAX_SNIPPET_LEN = 120;
 
@@ -24,6 +26,7 @@ export function makeSnippet(body: string): string {
   if (titleLineIndex === -1) return "";
   const rest = lines
     .slice(titleLineIndex + 1)
+    .map(plainLine)
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
