@@ -98,7 +98,7 @@ async function validSetupCode(expected: string | null, supplied: unknown): Promi
   return difference === 0;
 }
 
-async function readBody(
+export async function readBody(
   c: Context,
 ): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; status: 400 | 413 }> {
   const cl = Number(c.req.header("Content-Length"));
@@ -141,7 +141,7 @@ async function readBody(
   }
 }
 
-function hasForeignOrigin(c: Context): boolean {
+export function hasForeignOrigin(c: Context): boolean {
   const origin = c.req.header("Origin");
   if (!origin) return false;
   return origin !== new URL(c.req.url).origin;
