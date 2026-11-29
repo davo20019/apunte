@@ -53,6 +53,7 @@ The same happens, automatically, to an account whose plan ended 90 days earlier.
 
 ## Backups
 
+- A note you delete stays in Recently deleted for 30 days, where you can restore it, then it is erased.
 - The database can be restored to any point in the last 30 days. Deleted data can therefore remain in that restore history for up to 30 days before it is gone for good.
 - Files have no second copy. Your own export is your backup. Export regularly.
 

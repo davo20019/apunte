@@ -73,6 +73,8 @@ Apunte is built to fit on the Cloudflare free tier (Workers, D1, and R2).
 
    If you ever lose all your passkeys, set a new `SETUP_CODE` secret, register again, and delete it afterwards.
 
+The example config includes a cron trigger that runs every ten minutes. It erases notes that have been in Recently deleted for 30 days.
+
 ## Agent tokens and MCP
 
 1. Open **Settings** in Apunte.
@@ -208,13 +210,13 @@ Onboard the domain of `MAIL_FROM` to Cloudflare Email Sending in the same accoun
 
 ### Cron trigger
 
-Add a trigger so the worker's scheduled job runs every ten minutes:
+The trigger in `wrangler.example.jsonc` runs the worker's scheduled job every ten minutes; keep it:
 
 ```jsonc
 "triggers": { "crons": ["*/10 * * * *"] }
 ```
 
-It sends the finish-setup email to people who paid but closed the tab, makes accounts read-only 14 days after their paid year ends, warns 7 days before deletion, and deletes accounts 90 days after they lapse.
+Besides erasing old deleted notes, in hosted mode it sends the finish-setup email to people who paid but closed the tab, makes accounts read-only 14 days after their paid year ends, warns 7 days before deletion, and deletes accounts 90 days after they lapse.
 
 ### Trying it locally
 

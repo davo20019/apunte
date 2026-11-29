@@ -46,6 +46,7 @@ flowchart LR
     AS[(AccountStore<br/>SQLite: D1)]
   end
   Cron[Cron trigger] -.-> Hosted
+  Cron -.->|erase old deleted notes| NS
 
   UI -->|cookie| API
   Agent -->|bearer token| API
@@ -97,7 +98,11 @@ Saving sends the version the writer last saw. If someone else saved in between â
 
 A note can sit in a folder: its `path`, like `Projects/Ideas`. Folders are not stored on their own; they are the distinct paths, so a folder exists while a note is in it. The server normalizes every path it stores.
 
-Deleting is soft. Ids are made by the client. Together with versions, this leaves room for offline sync later without reshaping the data.
+Deleting is soft: the note gets a `deleted_at` and leaves every list, search, export and agent tool. For 30 days it sits in Recently deleted (`/api/trash`), where the person can read it and restore it (`POST /api/notes/:id/restore`, which bumps the version so other devices pick it up). Only a session reaches it; tokens never see or restore deleted notes. A deleted note does not count toward the note limit, so restoring one checks the limit again.
+
+Ids are made by the client. Together with versions and soft deletes, this leaves room for offline sync later without reshaping the data.
+
+**Erasing.** In both modes the worker's cron trigger (every ten minutes) erases notes deleted more than 30 days ago, up to 500 per run, so a large backlog drains over a few runs. The row goes; the search index follows through its trigger. Attached files are not touched.
 
 ### Web app
 
@@ -108,7 +113,7 @@ What makes it fast:
 - A service worker serves the app itself from the device.
 - The note list and recently opened notes are kept in IndexedDB, shown at once, then refreshed in the background.
 - Every keystroke is written to a local draft before anything goes to the server. If a save fails, the draft is retried, including after a reload.
-- The markdown preview code loads only when you open a preview, and the folders screen and the move dialog only when opened.
+- The markdown preview code loads only when you open a preview, and the folders screen, Recently deleted and the move dialog only when opened.
 
 It installs to a phone's home screen as a PWA. There is no native app.
 
@@ -189,7 +194,7 @@ The one piece shared by both modes is `src/server/account.ts`: it works out whet
 
 **Lapsing.** When the paid year ends there are 14 days of grace, then the account is read-only: reading, searching and exporting still work, for the person and their agents; writing does not. Notes are never held hostage. Paying again at any point brings everything back. 90 days after lapsing, with an email when it lapses and another 7 days before the end, the account and its data are deleted.
 
-**The cron trigger.** Every ten minutes the worker's scheduled handler calls `runJobs`, which does four things in order: sends the finish-setup email to accounts paid ten minutes ago that still have no passkey, lapses accounts past their grace period, sends the deletion warning, and deletes accounts whose time is up. Each works through a bounded batch; a user that fails is left for the next run.
+**The cron trigger.** Every ten minutes the worker's scheduled handler erases old deleted notes, as in self-host mode, then calls `runJobs`, which does four things in order: sends the finish-setup email to accounts paid ten minutes ago that still have no passkey, lapses accounts past their grace period, sends the deletion warning, and deletes accounts whose time is up. Each works through a bounded batch; a user that fails is left for the next run.
 
 **Leaving.** Export everything, then delete the account from settings with a passkey confirmation. The subscription is cancelled, the files are removed, then every row. Deletion is immediate. One thing is kept: the provider's customer id in a `deleted_accounts` table, with no email, so a webhook that arrives late cannot bring the account back.
 
@@ -216,7 +221,8 @@ src/server/
   account.ts         account state, limits, the write guard (both modes)
   store/             NoteStore, FileStore and their adapters
   auth/              passkeys, sessions, tokens
-  routes/            notes, files, export
+  routes/            notes, Recently deleted, files, export
+  purge.ts           erases notes deleted 30 days ago (both modes, from the cron trigger)
   mcp.ts             agent endpoint
   hosted/            hosted mode only
     account-store.ts, d1-account-store.ts   AccountStore and its adapter
