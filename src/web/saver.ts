@@ -17,6 +17,8 @@ function conflictCopy(body: string, server: Note): { title: string; body: string
 export function createSaver(opts: {
   id: string;
   baseVersion: number;
+  /** A folder to send with the next save (a new note started in a folder, a resumed move). */
+  path?: string | null;
   put: typeof api.put;
   newId: () => string;
   onStatus: (s: SaveStatus) => void;
@@ -29,12 +31,16 @@ export function createSaver(opts: {
   retryMs?: number[];
 }): {
   edit(body: string): void;
+  /** Moves the note to a folder (null: none), saved like an edit of `body`, the text on screen. */
+  move(path: string | null, body: string): void;
   flush(): Promise<void>;
   waitIdle(): Promise<void>;
   dispose(): void;
 } {
   let baseVersion = opts.baseVersion;
   let body = "";
+  // A folder change waiting to be saved; undefined when there is none.
+  let moveTo = opts.path;
   let revision = 0;
   let dirty = false;
   let disposed = false;
@@ -50,7 +56,13 @@ export function createSaver(opts: {
   }
 
   function persist() {
-    saveDraft({ id: opts.id, body, baseVersion, at: Date.now() });
+    saveDraft({
+      id: opts.id,
+      body,
+      baseVersion,
+      at: Date.now(),
+      ...(moveTo !== undefined ? { path: moveTo } : {}),
+    });
   }
 
   function schedule(delay: number) {
@@ -63,21 +75,31 @@ export function createSaver(opts: {
       cancelTimer();
       const sentRevision = revision;
       const sentBody = body;
+      const sentMove = moveTo;
       let copying = false;
       opts.onStatus("Saving");
       try {
-        const result = await opts.put(opts.id, sentBody, baseVersion);
+        const result =
+          sentMove === undefined
+            ? await opts.put(opts.id, sentBody, baseVersion)
+            : await opts.put(opts.id, sentBody, baseVersion, sentMove);
         if (disposed) return;
         if (result.ok) {
           baseVersion = result.note.version;
+          if (moveTo === sentMove) moveTo = undefined;
         } else {
           copying = true;
           const copy = conflictCopy(sentBody, result.conflict);
           const copyId = opts.newId();
-          const saved = await opts.put(copyId, copy.body, 0);
+          // The copy goes where this note was going, or stays beside it.
+          const copyPath = sentMove === undefined ? result.conflict.path : sentMove;
+          const saved = copyPath
+            ? await opts.put(copyId, copy.body, 0, copyPath)
+            : await opts.put(copyId, copy.body, 0);
           if (disposed) return;
           if (!saved.ok) throw new Error("Conflict copy could not be saved");
           baseVersion = result.conflict.version;
+          if (moveTo === sentMove) moveTo = undefined;
           // Preserve any edit made while either request was pending.
           if (revision === sentRevision) clearDraft(opts.id);
           else persist();
@@ -145,6 +167,18 @@ export function createSaver(opts: {
       persist();
       schedule(opts.debounceMs ?? 1000);
     },
+    move(path, currentBody) {
+      if (disposed) return;
+      moveTo = path;
+      // A new note with nothing in it yet takes the folder when it is first saved.
+      if (baseVersion === 0 && !dirty && !currentBody) return;
+      body = currentBody;
+      revision++;
+      dirty = true;
+      retryIndex = 0;
+      persist();
+      void start();
+    },
     flush: start,
     waitIdle: () => active ?? Promise.resolve(),
     dispose() {
@@ -163,13 +197,19 @@ export async function resumeDrafts(
   for (const draft of listDrafts()) {
     if (skipId && draft.id === skipId) continue;
     try {
-      const result = await put(draft.id, draft.body, draft.baseVersion);
+      const result =
+        draft.path === undefined
+          ? await put(draft.id, draft.body, draft.baseVersion)
+          : await put(draft.id, draft.body, draft.baseVersion, draft.path);
       if (result.ok) {
         clearDraft(draft.id);
       } else {
         const copy = conflictCopy(draft.body, result.conflict);
         const copyId = newId();
-        const saved = await put(copyId, copy.body, 0);
+        const copyPath = draft.path === undefined ? result.conflict.path : draft.path;
+        const saved = copyPath
+          ? await put(copyId, copy.body, 0, copyPath)
+          : await put(copyId, copy.body, 0);
         if (!saved.ok) continue;
         clearDraft(draft.id);
         onConflict?.({ id: copyId, title: copy.title }, result.conflict);

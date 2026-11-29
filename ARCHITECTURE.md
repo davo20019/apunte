@@ -108,7 +108,7 @@ What makes it fast:
 - A service worker serves the app itself from the device.
 - The note list and recently opened notes are kept in IndexedDB, shown at once, then refreshed in the background.
 - Every keystroke is written to a local draft before anything goes to the server. If a save fails, the draft is retried, including after a reload.
-- The markdown preview code loads only when you open a preview.
+- The markdown preview code loads only when you open a preview, and the folders screen and the move dialog only when opened.
 
 It installs to a phone's home screen as a PWA. There is no native app.
 

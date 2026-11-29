@@ -85,22 +85,30 @@ const notePath = (id: string) => `/api/notes/${encodeURIComponent(id)}`;
 
 export const api = {
   me: () => json<MeResponse>("/api/auth/me"),
-  list(q?: string, cursor?: string) {
+  list(q?: string, cursor?: string, folder?: string) {
     const params = new URLSearchParams();
     if (q !== undefined) params.set("q", q);
     if (cursor !== undefined) params.set("cursor", cursor);
+    if (folder !== undefined) params.set("folder", folder);
     const query = params.toString();
     return json<{ notes: NoteSummary[]; nextCursor: string | null }>(
       `/api/notes${query ? `?${query}` : ""}`,
     );
   },
+  folders: () => json<{ folders: { path: string; count: number }[] }>("/api/folders"),
   get: (id: string) => json<Note>(notePath(id)),
+  /** Saves a note; `path` moves it to that folder (null: no folder), left out keeps it. */
   async put(
     id: string,
     body: string,
     version: number,
+    path?: string | null,
   ): Promise<{ ok: true; note: Note } | { ok: false; conflict: Note }> {
-    const response = await request(notePath(id), "PUT", { body, version });
+    const response = await request(
+      notePath(id),
+      "PUT",
+      path === undefined ? { body, version } : { body, version, path },
+    );
     const data = await readBody(response);
     if (response.status === 409) return { ok: false, conflict: (data as { note: Note }).note };
     if (!response.ok) throw new ApiError(response.status, data);

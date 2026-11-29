@@ -3,6 +3,7 @@ import type { Note } from "../../server/types.js";
 import { ApiError, api, errorText } from "../api.js";
 import { dropCachedNote, getCachedNote, setCachedNote } from "../cache.js";
 import { clearDraft, loadDraft } from "../drafts.js";
+import { newNoteFolder } from "../folders.js";
 import {
   applyToTextarea,
   continueList,
@@ -20,6 +21,7 @@ import {
   IconChecklist,
   IconEdit,
   IconEye,
+  IconFolder,
   IconHeading,
   IconLink,
   IconList,
@@ -28,7 +30,7 @@ import {
   IconTrash,
 } from "../icons.js";
 import { renderSafeMarkdown } from "../markdown.js";
-import { navigate } from "../router.js";
+import { listFolder, listHref, navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
 import { toggleTask } from "../tasks.js";
 import { RenewBanner } from "./List.js";
@@ -44,6 +46,7 @@ interface EditorProps {
 }
 
 type Format = (value: string, start: number, end: number) => Edit;
+type MoveScreen = typeof import("./MoveDialog.js").MoveDialog;
 
 const FORMATS: { label: string; run: Format; Icon: typeof IconBold }[] = [
   { label: "Heading", run: toggleHeading, Icon: IconHeading },
@@ -78,9 +81,13 @@ export function Editor({
   const [conflict, setConflict] = useState<{ id: string; title: string } | null>(null);
   const [agentTag, setAgentTag] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [MoveView, setMoveView] = useState<MoveScreen | null>(null);
 
   const saverRef = useRef<ReturnType<typeof createSaver> | null>(null);
   const latestVersionRef = useRef(0);
+  // The note's folder as last seen from the server, or the one it is moving to.
+  const pathRef = useRef<string | null>(null);
   const deletingRef = useRef(false);
   const caretRef = useRef<{ start: number; end: number; scrollTop: number } | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
@@ -99,17 +106,20 @@ export function Editor({
   const onPlanEndedRef = useRef(onPlanEnded);
   onPlanEndedRef.current = onPlanEnded;
 
-  function buildSaver(noteId: string, baseVersion: number) {
+  function buildSaver(noteId: string, baseVersion: number, path?: string | null) {
     saverRef.current?.dispose();
     const saver = createSaver({
       id: noteId,
       baseVersion,
-      put: async (targetId, nextBody, version) => {
-        const res = await api.put(targetId, nextBody, version);
+      // A new note started in a folder goes there.
+      path: path !== undefined ? path : baseVersion === 0 ? newNoteFolder(noteId) : undefined,
+      put: async (targetId, nextBody, version, nextPath) => {
+        const res = await api.put(targetId, nextBody, version, nextPath);
         if (res.ok) {
           void setCachedNote(res.note);
           if (targetId === noteId && !deletingRef.current) {
             latestVersionRef.current = Math.max(latestVersionRef.current, res.note.version);
+            pathRef.current = res.note.path;
             setAgentTag(res.note.updatedBy !== "owner" ? res.note.updatedBy : null);
             onSavedRef.current(res.note);
           } else if (targetId !== noteId) {
@@ -133,6 +143,7 @@ export function Editor({
           return;
         }
         latestVersionRef.current = Math.max(latestVersionRef.current, server.version);
+        pathRef.current = server.path;
         void setCachedNote(server);
         if (!hasNewerEdit) {
           setBody(server.body);
@@ -151,6 +162,8 @@ export function Editor({
     let cancelled = false;
     deletingRef.current = false;
     latestVersionRef.current = 0;
+    pathRef.current = newNoteFolder(id) ?? null;
+    setMoving(false);
     caretRef.current = null;
     setPreview(false);
     setPreviewHtml("");
@@ -163,7 +176,8 @@ export function Editor({
     if (draft) {
       latestVersionRef.current = draft.baseVersion;
       setBody(draft.body);
-      const saver = buildSaver(id, draft.baseVersion);
+      if (draft.path !== undefined) pathRef.current = draft.path;
+      const saver = buildSaver(id, draft.baseVersion, draft.path);
       saver.edit(draft.body);
       void saver.flush();
     } else {
@@ -176,6 +190,7 @@ export function Editor({
         const cached = await getCachedNote(id);
         if (!cancelled && cached && !loadDraft(id) && cached.version >= latestVersionRef.current) {
           latestVersionRef.current = cached.version;
+          pathRef.current = cached.path;
           setBody(cached.body);
           setAgentTag(cached.updatedBy !== "owner" ? cached.updatedBy : null);
           buildSaver(id, cached.version);
@@ -190,6 +205,7 @@ export function Editor({
         }
         if (!loadDraft(id) && remote.version >= latestVersionRef.current) {
           latestVersionRef.current = remote.version;
+          pathRef.current = remote.path;
           setBody(remote.body);
           buildSaver(id, remote.version);
         }
@@ -340,6 +356,18 @@ export function Editor({
     items[next]?.focus();
   }
 
+  function openMove() {
+    closeMenu();
+    setMoving(true);
+    if (!MoveView) void import("./MoveDialog.js").then((m) => setMoveView(() => m.MoveDialog));
+  }
+
+  function handleMove(path: string | null) {
+    if (path === pathRef.current) return;
+    pathRef.current = path;
+    saverRef.current?.move(path, bodyRef.current);
+  }
+
   function openDeleteConfirm() {
     closeMenu();
     const dialog = dialogRef.current;
@@ -369,7 +397,7 @@ export function Editor({
       clearDraft(id);
       await dropCachedNote(id);
       onDeleted(id);
-      navigate("/");
+      navigate(listHref(listFolder.value));
     } finally {
       deletingRef.current = false;
       setDeleting(false);
@@ -454,7 +482,7 @@ export function Editor({
           type="button"
           class="icon-btn mobile-only"
           aria-label="Back to list"
-          onClick={() => navigate("/")}
+          onClick={() => navigate(listHref(listFolder.value))}
         >
           <IconBack />
         </button>
@@ -503,6 +531,10 @@ export function Editor({
             </button>
             {!readOnly && (
               <>
+                <button type="button" role="menuitem" class="menu-item" onClick={openMove}>
+                  <IconFolder />
+                  <span>Move to folder</span>
+                </button>
                 <hr class="menu-sep" />
                 <button
                   type="button"
@@ -602,6 +634,10 @@ export function Editor({
             </button>
           ))}
         </div>
+      )}
+
+      {moving && MoveView && (
+        <MoveView current={pathRef.current} onPick={handleMove} onClose={() => setMoving(false)} />
       )}
 
       <dialog ref={dialogRef} aria-labelledby="delete-dialog-title" onClose={handleDialogClose}>

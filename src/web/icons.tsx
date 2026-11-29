@@ -64,6 +64,22 @@ export function IconSettings(props: IconProps) {
   );
 }
 
+export function IconFolder(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 20} class={props.class}>
+      <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.17a2 2 0 0 1 1.42.59L11.5 7h7A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z" />
+    </Svg>
+  );
+}
+
+export function IconChevron(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 16} class={props.class}>
+      <path d="m9 6 6 6-6 6" />
+    </Svg>
+  );
+}
+
 export function IconBack(props: IconProps) {
   return (
     <Svg size={props.size ?? 20} class={props.class}>

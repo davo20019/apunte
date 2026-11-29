@@ -3,9 +3,10 @@ import type { Note, NoteSummary } from "../server/types.js";
 import { api, type MeAccount, type MeResponse } from "./api.js";
 import { getCachedList, setCachedList } from "./cache.js";
 import { saveDraft } from "./drafts.js";
+import { inFolder, setNewNoteFolder } from "./folders.js";
 import { IconMark, IconPlus } from "./icons.js";
 import { passkeyOffer } from "./passkey.js";
-import { navigate, type Route, route } from "./router.js";
+import { listFolder, listHref, navigate, type Route, route } from "./router.js";
 import { resumeDrafts } from "./saver.js";
 import { Editor } from "./screens/Editor.js";
 import { Join } from "./screens/Join.js";
@@ -72,10 +73,16 @@ function noteToSummary(note: Note): NoteSummary {
 }
 
 type ImportScreen = typeof import("./screens/Import.js").Import;
+type FoldersScreen = typeof import("./screens/Folders.js").Folders;
+
+const keepIn = (folder: string | null) => (list: NoteSummary[]) =>
+  folder ? list.filter((n) => inFolder(n.path, folder)) : list;
 
 export function App() {
   const current = route.value;
+  const folder = listFolder.value;
   const [ImportView, setImportView] = useState<ImportScreen | null>(null);
+  const [FoldersView, setFoldersView] = useState<FoldersScreen | null>(null);
   const [auth, setAuth] = useState<Auth>({
     checked: false,
     signedIn: false,
@@ -90,21 +97,38 @@ export function App() {
 
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const loadingMoreRef = useRef(false);
+  // Which list request is the latest, so an older answer (another folder, an older search) is dropped.
+  const listSeqRef = useRef(0);
+  // Bumped whenever a server answer is shown, so the device's copy never replaces it.
+  const shownRef = useRef(0);
+  const folderRef = useRef(folder);
+  folderRef.current = folder;
+  const queryRef = useRef(query);
+  queryRef.current = query;
 
   const fetchList = useCallback(async (q: string) => {
+    const seq = ++listSeqRef.current;
+    const inside = folderRef.current;
     setLoadingList(true);
     try {
       const trimmed = q.trim();
-      const res = await api.list(trimmed || undefined);
+      // Search covers every note; only the plain list is limited to a folder.
+      const res = await api.list(
+        trimmed || undefined,
+        undefined,
+        trimmed ? undefined : (inside ?? undefined),
+      );
+      if (seq !== listSeqRef.current) return;
+      shownRef.current++;
       setNotes(res.notes);
       setNextCursor(res.nextCursor);
-      if (!trimmed) {
+      if (!trimmed && !inside) {
         void setCachedList(res.notes);
       }
     } catch {
       // Keep cached list visible if offline.
     } finally {
-      setLoadingList(false);
+      if (seq === listSeqRef.current) setLoadingList(false);
     }
   }, []);
 
@@ -120,7 +144,8 @@ export function App() {
     let cancelled = false;
     // Render cached list immediately before network auth check.
     void getCachedList().then((cached) => {
-      if (!cancelled && cached) setNotes(cached);
+      if (!cancelled && cached && shownRef.current === 0)
+        setNotes(keepIn(folderRef.current)(cached));
     });
 
     void api
@@ -163,6 +188,30 @@ export function App() {
     };
   }, [refreshAfterAuth]);
 
+  // Another folder (or every note): show what the device has for it, then ask the server.
+  const signedIn = auth.signedIn;
+  const shownFolderRef = useRef(folder);
+  useEffect(() => {
+    if (shownFolderRef.current === folder) return;
+    shownFolderRef.current = folder;
+    // A search already covers every note, and its own timer fetches it.
+    if (!signedIn || queryRef.current.trim()) return;
+    setNextCursor(null);
+    const shown = shownRef.current;
+    void fetchList("");
+    void getCachedList().then((cached) => {
+      if (cached && shown === shownRef.current && folder === folderRef.current) {
+        setNotes(keepIn(folder)(cached));
+      }
+    });
+  }, [folder, signedIn, fetchList]);
+
+  // The folders screen loads only when someone opens it.
+  useEffect(() => {
+    if (current.screen !== "folders" || FoldersView) return;
+    void import("./screens/Folders.js").then((m) => setFoldersView(() => m.Folders));
+  }, [current.screen, FoldersView]);
+
   // The import screen and its parsers load only when someone opens it.
   useEffect(() => {
     if (current.screen !== "import" || ImportView) return;
@@ -191,7 +240,10 @@ export function App() {
   // Redirect /new to a freshly generated UUID note
   useEffect(() => {
     if (current.screen === "new" && auth.signedIn) {
-      navigate(lapsed ? "/" : `/n/${crypto.randomUUID()}`, { replace: true });
+      const id = crypto.randomUUID();
+      // A note started while a folder is open goes into that folder.
+      if (!lapsed && listFolder.value) setNewNoteFolder(id, listFolder.value);
+      navigate(lapsed ? listHref(listFolder.value) : `/n/${id}`, { replace: true });
     }
   }, [current.screen, auth.signedIn, lapsed]);
 
@@ -221,6 +273,8 @@ export function App() {
 
   function handleQueryChange(next: string) {
     setQuery(next);
+    // Search looks through every note, so it leaves the folder.
+    if (next.trim() && listFolder.value) navigate("/");
     clearTimeout(searchTimerRef.current);
     searchTimerRef.current = setTimeout(() => {
       void fetchList(next);
@@ -231,12 +285,19 @@ export function App() {
     if (!nextCursor || loadingMoreRef.current) return;
     loadingMoreRef.current = true;
     try {
+      const seq = listSeqRef.current;
+      const inside = folderRef.current;
       const trimmed = query.trim();
-      const res = await api.list(trimmed || undefined, nextCursor);
+      const res = await api.list(
+        trimmed || undefined,
+        nextCursor,
+        trimmed ? undefined : (inside ?? undefined),
+      );
+      if (seq !== listSeqRef.current) return;
       setNotes((prev) => {
         const seen = new Set(prev.map((n) => n.id));
         const merged = [...prev, ...res.notes.filter((n) => !seen.has(n.id))];
-        if (!trimmed) void setCachedList(merged);
+        if (!trimmed && !inside) void setCachedList(merged);
         return merged;
       });
       setNextCursor(res.nextCursor);
@@ -252,9 +313,13 @@ export function App() {
         return;
       }
       const summary = noteToSummary(note);
+      const inside = folderRef.current;
       setNotes((prev) => {
-        const next = [summary, ...prev.filter((n) => n.id !== note.id)];
-        void setCachedList(next);
+        const rest = prev.filter((n) => n.id !== note.id);
+        // A note moved out of the folder on screen leaves its list.
+        if (inside && !inFolder(note.path, inside)) return rest;
+        const next = [summary, ...rest];
+        if (!inside) void setCachedList(next);
         return next;
       });
     },
@@ -265,7 +330,7 @@ export function App() {
     (id: string) => {
       setNotes((prev) => {
         const next = prev.filter((n) => n.id !== id);
-        if (!query.trim()) void setCachedList(next);
+        if (!query.trim() && !folderRef.current) void setCachedList(next);
         return next;
       });
     },
@@ -324,20 +389,29 @@ export function App() {
   }
 
   const activeId = current.screen === "editor" ? current.id : null;
-  const viewMode = current.screen === "list" ? "list" : "detail";
+  const viewMode = current.screen === "list" || current.screen === "folders" ? "list" : "detail";
 
   return (
     <div class="shell" data-view={viewMode}>
-      <List
-        notes={notes}
-        activeId={activeId}
-        query={query}
-        loading={loadingList}
-        hasMore={nextCursor !== null}
-        onQueryChange={handleQueryChange}
-        onLoadMore={handleLoadMore}
-        lapsed={lapsed}
-      />
+      {current.screen === "folders" ? (
+        FoldersView ? (
+          <FoldersView />
+        ) : (
+          <aside class="pane-list" />
+        )
+      ) : (
+        <List
+          notes={notes}
+          folder={folder}
+          activeId={activeId}
+          query={query}
+          loading={loadingList}
+          hasMore={nextCursor !== null}
+          onQueryChange={handleQueryChange}
+          onLoadMore={handleLoadMore}
+          lapsed={lapsed}
+        />
+      )}
       {current.screen === "editor" ? (
         <Editor
           key={current.id}

@@ -3,6 +3,8 @@ export interface Draft {
   body: string;
   baseVersion: number;
   at: number;
+  /** A folder move not yet saved: the folder, or null for none. */
+  path?: string | null;
 }
 
 const prefix = "apunte:draft:";
@@ -30,7 +32,8 @@ export function loadDraft(id: string): Draft | null {
         typeof d.baseVersion === "number" &&
         Number.isFinite(d.baseVersion)
       ) ||
-      !("at" in d && typeof d.at === "number" && Number.isFinite(d.at))
+      !("at" in d && typeof d.at === "number" && Number.isFinite(d.at)) ||
+      ("path" in d && d.path !== null && typeof d.path !== "string")
     )
       return null;
     return d as Draft;

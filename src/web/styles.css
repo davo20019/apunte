@@ -243,6 +243,25 @@ button:disabled {
   line-height: 1.2;
 }
 
+.list-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-left: -12px;
+}
+
+.list-title .back-btn {
+  padding: 0 6px;
+  min-width: 40px;
+  color: var(--accent);
+}
+
+.list-title .list-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .list-header-actions {
   display: flex;
   align-items: center;
@@ -870,6 +889,124 @@ button:disabled {
 
 .menu-item.danger:hover {
   background: var(--danger-soft);
+}
+
+/* Folders: grouped inset cards like settings */
+.folders-screen {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 14px 40px;
+}
+
+.folder-group {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+}
+
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 12px 0 14px;
+  color: var(--text);
+  font-size: 15.5px;
+  text-decoration: none;
+}
+
+.folder-row:hover {
+  background: var(--surface-hover);
+  text-decoration: none;
+}
+
+.folder-group li + li .folder-row {
+  border-top: 1px solid var(--border);
+}
+
+.folder-icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-count {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.folder-chevron {
+  flex: none;
+  color: var(--subtle);
+}
+
+.folders-empty {
+  margin: 8px 14px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Move to folder */
+.move-input {
+  margin: 6px 0 10px;
+}
+
+.move-list {
+  list-style: none;
+  margin: 0 -8px 14px;
+  padding: 0;
+  max-height: min(320px, 45vh);
+  overflow-y: auto;
+}
+
+.move-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.move-row svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.move-row:hover {
+  background: var(--surface-hover);
+}
+
+.move-row[aria-current="true"] {
+  background: var(--accent-soft);
+}
+
+.move-row-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.move-empty {
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 14px;
 }
 
 /* Native modal dialog with top-layer motion */

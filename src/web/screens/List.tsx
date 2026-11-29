@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { NoteSummary } from "../../server/types.js";
 import { api, errorText } from "../api.js";
-import { IconClear, IconPlus, IconSearch, IconSettings, IconSparkle } from "../icons.js";
+import { folderName, pathBelow } from "../folders.js";
+import {
+  IconBack,
+  IconClear,
+  IconFolder,
+  IconPlus,
+  IconSearch,
+  IconSettings,
+  IconSparkle,
+} from "../icons.js";
 import { dismissInstallTip, install, installWay, showInstallTip } from "../install.js";
 import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
 import { navigate } from "../router.js";
 
 interface ListProps {
   notes: NoteSummary[];
+  /** The folder on screen (with the folders below it), or null for every note. */
+  folder: string | null;
   activeId: string | null;
   query: string;
   loading: boolean;
@@ -127,6 +138,7 @@ function formatRelativeTime(ts: number): string {
 
 export function List({
   notes,
+  folder,
   activeId,
   query,
   loading,
@@ -211,8 +223,36 @@ export function List({
     <aside class="pane-list" aria-label="Apuntes">
       <header class="topbar topbar-list">
         <div class="list-header-row">
-          <h1 class="list-heading">Apuntes</h1>
+          {folder ? (
+            <div class="list-title">
+              <button
+                type="button"
+                class="icon-btn back-btn"
+                aria-label="Folders"
+                title="Folders"
+                onClick={() => navigate("/folders")}
+              >
+                <IconBack />
+              </button>
+              <h1 class="list-heading" title={folder}>
+                {folderName(folder)}
+              </h1>
+            </div>
+          ) : (
+            <h1 class="list-heading">Apuntes</h1>
+          )}
           <div class="list-header-actions">
+            {!folder && (
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label="Folders"
+                title="Folders"
+                onClick={() => navigate("/folders")}
+              >
+                <IconFolder />
+              </button>
+            )}
             <button
               type="button"
               class="icon-btn"
@@ -272,12 +312,19 @@ export function List({
 
       {notes.length === 0 ? (
         <div class="list-empty">
-          {loading ? "Loading…" : query.trim() ? "No matching notes." : "No notes yet."}
+          {loading
+            ? "Loading…"
+            : query.trim()
+              ? "No matching notes."
+              : folder
+                ? "No notes in this folder."
+                : "No notes yet."}
         </div>
       ) : (
         <ul ref={listRef} class="note-list" onKeyDown={handleListKeyDown}>
           {notes.map((note) => {
             const isAgent = note.updatedBy !== "owner";
+            const path = pathBelow(note.path, folder);
             return (
               <li class="note-list-item" key={note.id}>
                 <a
@@ -307,9 +354,9 @@ export function List({
                     </span>
                   </div>
                   <div class="note-row-sub">
-                    {note.path ? (
+                    {path ? (
                       <>
-                        <span class="note-row-path">{note.path}</span>
+                        <span class="note-row-path">{path}</span>
                         {note.snippet ? ` · ${note.snippet}` : ""}
                       </>
                     ) : (

@@ -286,6 +286,96 @@ describe("saver", () => {
   });
 });
 
+describe("saver: moving to a folder", () => {
+  it("sends the folder right away with the text on screen, once", async () => {
+    const { saver, put } = setup();
+    saver.move("Work/Ideas", "Title\nbody");
+    expect(loadDraft("note")).toMatchObject({ body: "Title\nbody", path: "Work/Ideas" });
+    await saver.waitIdle();
+    expect(put).toHaveBeenCalledExactlyOnceWith("note", "Title\nbody", 1, "Work/Ideas");
+    expect(loadDraft("note")).toBeNull();
+    saver.edit("Title\nmore");
+    await saver.flush();
+    expect(put).toHaveBeenLastCalledWith("note", "Title\nmore", 2);
+  });
+
+  it("sends null to take a note out of its folder", async () => {
+    const { saver, put } = setup();
+    saver.move(null, "Title");
+    await saver.waitIdle();
+    expect(put).toHaveBeenCalledExactlyOnceWith("note", "Title", 1, null);
+  });
+
+  it("waits behind a save in flight and keeps a later edit", async () => {
+    const { saver, put } = setup();
+    let resolve!: (value: Awaited<ReturnType<typeof api.put>>) => void;
+    put.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    saver.edit("first");
+    const flushed = saver.flush();
+    saver.move("Home", "first");
+    saver.edit("first and more");
+    expect(put).toHaveBeenCalledTimes(1);
+    resolve({ ok: true, note: note("first", 4) });
+    await flushed;
+    expect(put).toHaveBeenNthCalledWith(2, "note", "first and more", 4, "Home");
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the move in the draft while offline and resumes it", async () => {
+    const { saver, put } = setup();
+    put.mockRejectedValueOnce(new Error("offline"));
+    saver.move("Home", "Title");
+    await saver.waitIdle();
+    expect(loadDraft("note")).toMatchObject({ path: "Home" });
+    saver.dispose();
+    const resume = vi.fn<typeof api.put>().mockResolvedValue({ ok: true, note: note() });
+    await resumeDrafts(resume, () => "copy");
+    expect(resume).toHaveBeenCalledExactlyOnceWith("note", "Title", 1, "Home");
+  });
+
+  it("holds the folder of an empty new note until its first save", async () => {
+    const put = vi.fn<typeof api.put>().mockResolvedValue({ ok: true, note: note("Hi", 1) });
+    const saver = createSaver({
+      id: "note",
+      baseVersion: 0,
+      path: "Work",
+      put,
+      newId: () => "copy",
+      onStatus: vi.fn(),
+      onConflict: vi.fn(),
+    });
+    saver.move("Home", "");
+    await saver.flush();
+    expect(put).not.toHaveBeenCalled();
+    saver.edit("Hi");
+    expect(loadDraft("note")).toMatchObject({ path: "Home" });
+    await saver.flush();
+    expect(put).toHaveBeenCalledExactlyOnceWith("note", "Hi", 0, "Home");
+  });
+
+  it("puts a conflict copy where the note was going", async () => {
+    const { saver, put } = setup();
+    put.mockResolvedValueOnce({ ok: false, conflict: { ...note(), path: "Old" } });
+    saver.move("New", "Title\nmine");
+    await saver.waitIdle();
+    expect(put.mock.calls[1]?.[0]).toBe("copy");
+    expect(put.mock.calls[1]?.[3]).toBe("New");
+  });
+
+  it("puts a conflict copy beside the note when nothing moved", async () => {
+    const { saver, put } = setup();
+    put.mockResolvedValueOnce({ ok: false, conflict: { ...note(), path: "Old" } });
+    saver.edit("Title\nmine");
+    await saver.flush();
+    expect(put.mock.calls[1]?.[3]).toBe("Old");
+  });
+});
+
 describe("resumeDrafts", () => {
   it("recovers a stored draft as a conflict copy preserving local text", async () => {
     saveDraft({ id: "note", body: "unique local text", baseVersion: 1, at: 1 });

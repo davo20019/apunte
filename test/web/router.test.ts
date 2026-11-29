@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute } from "../../src/web/router.js";
+import { listFolder, listHref, navigate, parseRoute, route } from "../../src/web/router.js";
 
 const UUID = "12345678-1234-4234-8234-1234567890ab";
 
 describe("router", () => {
   it("parses known routes accurately", () => {
-    expect(parseRoute("/")).toEqual({ screen: "list" });
+    expect(parseRoute("/")).toEqual({ screen: "list", folder: null });
     expect(parseRoute(`/n/${UUID}`)).toEqual({ screen: "editor", id: UUID });
     expect(parseRoute("/new")).toEqual({ screen: "new" });
     expect(parseRoute("/settings")).toEqual({ screen: "settings" });
@@ -37,7 +37,33 @@ describe("router", () => {
   });
 
   it("falls back to list for unknown paths or malformed note ids", () => {
-    expect(parseRoute("/n/not-a-uuid")).toEqual({ screen: "list" });
-    expect(parseRoute("/unknown/path")).toEqual({ screen: "list" });
+    expect(parseRoute("/n/not-a-uuid")).toEqual({ screen: "list", folder: null });
+    expect(parseRoute("/unknown/path")).toEqual({ screen: "list", folder: null });
+  });
+
+  it("parses folders and a folder's list", () => {
+    expect(parseRoute("/folders")).toEqual({ screen: "folders" });
+    expect(parseRoute("/folders/")).toEqual({ screen: "folders" });
+    expect(parseRoute("/?folder=Work")).toEqual({ screen: "list", folder: "Work" });
+    expect(parseRoute("/?folder=")).toEqual({ screen: "list", folder: null });
+    expect(parseRoute(listHref("Work/Big Ideas & 100%_done"))).toEqual({
+      screen: "list",
+      folder: "Work/Big Ideas & 100%_done",
+    });
+    expect(listHref(null)).toBe("/");
+    expect(listHref("A/B")).toBe("/?folder=A%2FB");
+  });
+
+  it("keeps the list's folder while a note or the folders are open", () => {
+    navigate(listHref("Work/Ideas"));
+    expect(route.value).toEqual({ screen: "list", folder: "Work/Ideas" });
+    expect(window.location.search).toBe("?folder=Work%2FIdeas");
+    expect(listFolder.value).toBe("Work/Ideas");
+    navigate(`/n/${UUID}`);
+    expect(listFolder.value).toBe("Work/Ideas");
+    navigate("/folders");
+    expect(listFolder.value).toBe("Work/Ideas");
+    navigate("/");
+    expect(listFolder.value).toBeNull();
   });
 });

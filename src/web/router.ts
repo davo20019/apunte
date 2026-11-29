@@ -1,7 +1,8 @@
 import { signal } from "@preact/signals";
 
 export type Route =
-  | { screen: "list" }
+  | { screen: "list"; folder: string | null }
+  | { screen: "folders" }
   | { screen: "editor"; id: string }
   | { screen: "new" }
   | { screen: "share"; title: string; text: string; url: string }
@@ -22,7 +23,8 @@ export function parseRoute(urlOrPath: string): Route {
   const url = new URL(urlOrPath, "http://apunte.local");
   const path = url.pathname.replace(/\/+$/, "") || "/";
 
-  if (path === "/") return { screen: "list" };
+  if (path === "/") return { screen: "list", folder: url.searchParams.get("folder") || null };
+  if (path === "/folders") return { screen: "folders" };
   if (path === "/new") return { screen: "new" };
   if (path === "/share") {
     const get = (name: string) => url.searchParams.get(name) ?? "";
@@ -45,7 +47,12 @@ export function parseRoute(urlOrPath: string): Route {
     if (UUID_RE.test(id)) return { screen: "editor", id };
   }
 
-  return { screen: "list" };
+  return { screen: "list", folder: null };
+}
+
+/** The notes list, of every note or of one folder (and the folders below it). */
+export function listHref(folder: string | null): string {
+  return folder ? `/?folder=${encodeURIComponent(folder)}` : "/";
 }
 
 function currentPath(): string {
@@ -54,6 +61,18 @@ function currentPath(): string {
 }
 
 export const route = signal<Route>(parseRoute(currentPath()));
+
+/** The folder the list shows. It stays while a note is open, so the list and Back keep it. */
+export const listFolder = signal<string | null>(folderOf(route.value, null));
+
+function folderOf(r: Route, previous: string | null): string | null {
+  return r.screen === "list" ? r.folder : previous;
+}
+
+function setRoute(r: Route): void {
+  listFolder.value = folderOf(r, listFolder.value);
+  route.value = r;
+}
 
 export function navigate(path: string, opts?: { replace?: boolean }): void {
   if (typeof window !== "undefined") {
@@ -67,11 +86,11 @@ export function navigate(path: string, opts?: { replace?: boolean }): void {
       }
     }
   }
-  route.value = parseRoute(path);
+  setRoute(parseRoute(path));
 }
 
 if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
-    route.value = parseRoute(currentPath());
+    setRoute(parseRoute(currentPath()));
   });
 }
