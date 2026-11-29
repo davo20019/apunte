@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
 import { Hono } from "hono";
 import { z } from "zod";
+import { isWritable, NOTE_LIMIT } from "./account.js";
 import { resolveBearer } from "./auth/principal.js";
 import type { Deps, Note, Principal } from "./types.js";
 
@@ -85,7 +86,14 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
       inputSchema: { body: z.string() },
     },
     async ({ body }) => {
+      if (!(await isWritable(deps, userId))) return fail("plan_ended");
       if (tooLarge(body)) return fail(TOO_LARGE);
+      if (
+        deps.hosted &&
+        (await deps.notes.getUser(userId))?.plan === "paid" &&
+        (await deps.notes.countNotes(userId)) >= NOTE_LIMIT
+      )
+        return fail("note_limit");
       const res = await deps.notes.saveNote(userId, {
         id: crypto.randomUUID(),
         body,
@@ -106,6 +114,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
       inputSchema: { id: z.string(), body: z.string(), version: z.number().int().min(1) },
     },
     async ({ id, body, version }) => {
+      if (!(await isWritable(deps, userId))) return fail("plan_ended");
       if (tooLarge(body)) return fail(TOO_LARGE);
       const res = await deps.notes.saveNote(userId, {
         id,
@@ -134,6 +143,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
       inputSchema: { id: z.string(), text: z.string() },
     },
     async ({ id, text }) => {
+      if (!(await isWritable(deps, userId))) return fail("plan_ended");
       let base = await deps.notes.getNote(userId, id);
       if (!base) return fail(NOT_FOUND);
       for (let attempt = 0; attempt < 2; attempt++) {

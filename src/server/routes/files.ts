@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { FILE_CAP_BYTES, requireWritable } from "../account.js";
 import { requireAuth, requireWrite } from "../auth/principal.js";
 import type { Deps, Principal } from "../types.js";
 
@@ -67,15 +68,24 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     return c.json(result);
   });
 
-  app.put("/api/files/*", requireAuth(deps), requireWrite, async (c) => {
+  app.put("/api/files/*", requireAuth(deps), requireWritable(deps), requireWrite, async (c) => {
     const key = extractRawKey(c.req.url, "/api/files/");
     if (!key || !isValidFileKey(key)) {
       return c.json({ error: "invalid_key" }, 400);
     }
 
+    const { userId } = c.get("principal");
+    const user = deps.hosted ? await deps.notes.getUser(userId) : null;
+    let available = Infinity;
+    if (user?.plan === "paid") {
+      const previous = await deps.files.get(userId, key);
+      if (previous) await previous.body.cancel();
+      available = FILE_CAP_BYTES - user.bytesUsed + (previous?.size ?? 0);
+    }
     const clHeader = c.req.header("Content-Length");
     if (clHeader !== undefined) {
       const cl = Number(clHeader);
+      if (Number.isFinite(cl) && cl > available) return c.json({ error: "storage_full" }, 413);
       if (Number.isFinite(cl) && cl > MAX_FILE_BYTES) {
         return c.json({ error: "too_large" }, 413);
       }
@@ -96,13 +106,13 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       payload = buf;
     }
 
-    const { userId } = c.get("principal");
+    if (payload.byteLength > available) return c.json({ error: "storage_full" }, 413);
     const { size, previousSize } = await deps.files.put(userId, key, payload, contentType);
     await deps.notes.addBytes(userId, size - previousSize);
     return c.body(null, 204);
   });
 
-  app.delete("/api/files/*", requireAuth(deps), requireWrite, async (c) => {
+  app.delete("/api/files/*", requireAuth(deps), requireWritable(deps), requireWrite, async (c) => {
     const key = extractRawKey(c.req.url, "/api/files/");
     if (!key || !isValidFileKey(key)) {
       return c.json({ error: "invalid_key" }, 400);

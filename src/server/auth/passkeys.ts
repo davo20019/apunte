@@ -8,6 +8,7 @@ import {
 } from "@simplewebauthn/server";
 import { type Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
+import { accountState } from "../account.js";
 import type { Deps, Passkey, Principal } from "../types.js";
 import {
   checkOrigin,
@@ -175,8 +176,28 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
   app.get("/me", async (c) => {
     const hasAuth = c.req.header("Authorization") !== undefined;
     const session = hasAuth ? null : await resolveSession(c, deps);
+    if (deps.hosted) {
+      const user = session ? await deps.notes.getUser(session.userId) : null;
+      return c.json({
+        signedIn: session !== null,
+        hosted: true,
+        priceLabel: deps.hosted.priceLabel,
+        ...(user
+          ? {
+              account: {
+                email: user.email,
+                plan: user.plan,
+                state: accountState(user, deps.now()),
+                paidUntil: user.paidUntil,
+                bytesUsed: user.bytesUsed,
+              },
+            }
+          : {}),
+      });
+    }
     return c.json({
       signedIn: session !== null,
+      hosted: false,
       hasOwner: (await deps.notes.getOwnerId()) !== null,
     });
   });

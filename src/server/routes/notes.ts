@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { NOTE_LIMIT, requireWritable } from "../account.js";
 import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
 import type { Deps, Principal, SaveNoteInput } from "../types.js";
 
@@ -33,7 +34,7 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     return c.json(note);
   });
 
-  app.put("/:id", requireWrite, async (c) => {
+  app.put("/:id", requireWritable(deps), requireWrite, async (c) => {
     const principal = c.get("principal");
     const id = c.req.param("id");
     if (!UUID_RE.test(id)) {
@@ -127,6 +128,12 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       }
     }
 
+    if (deps.hosted && (await deps.notes.getUser(principal.userId))?.plan === "paid") {
+      const existing = await deps.notes.getNote(principal.userId, id);
+      if (!existing && (await deps.notes.countNotes(principal.userId)) >= NOTE_LIMIT) {
+        return c.json({ error: "note_limit" }, 403);
+      }
+    }
     const result = await deps.notes.saveNote(principal.userId, input);
     if (!result.ok) {
       return c.json({ error: "conflict", note: result.conflict }, 409);
@@ -134,7 +141,7 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     return c.json(result.note);
   });
 
-  app.delete("/:id", requireSession, async (c) => {
+  app.delete("/:id", requireWritable(deps), requireSession, async (c) => {
     const principal = c.get("principal");
     const id = c.req.param("id");
     await deps.notes.deleteNote(principal.userId, id, deps.now());

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { requireWritable, TOKEN_LIMIT } from "../account.js";
 import type { Deps, Principal, Scope } from "../types.js";
 import { requireAuth, requireSession } from "./principal.js";
 
@@ -26,7 +27,9 @@ export function newToken(): { plain: string; hash: Promise<string> } {
 export function tokenRoutes(deps: Deps): Hono<{ Variables: { principal: Principal } }> {
   const app = new Hono<{ Variables: { principal: Principal } }>();
 
-  app.use("*", requireAuth(deps), requireSession);
+  app.use("*", requireAuth(deps));
+  app.post("/", requireWritable(deps));
+  app.use("*", requireSession);
 
   app.get("/", async (c) => {
     const principal = c.get("principal");
@@ -53,6 +56,12 @@ export function tokenRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       return c.json({ error: "invalid_scope" }, 400);
     }
 
+    if (deps.hosted && (await deps.notes.getUser(principal.userId))?.plan === "paid") {
+      const live = (await deps.notes.listTokens(principal.userId)).filter(
+        (t) => t.revokedAt === null,
+      );
+      if (live.length >= TOKEN_LIMIT) return c.json({ error: "token_limit" }, 403);
+    }
     const now = deps.now();
     const id = crypto.randomUUID();
     const trimmedName = name.trim();

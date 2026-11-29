@@ -88,7 +88,7 @@ beforeEach(async () => {
 describe("passkey auth", () => {
   it("reports a fresh database and ignores bearer tokens on /me", async () => {
     const res = await request("/me", "GET", undefined, { Authorization: "Bearer anything" });
-    expect(await res.json()).toEqual({ signedIn: false, hasOwner: false });
+    expect(await res.json()).toEqual({ signedIn: false, hasOwner: false, hosted: false });
   });
 
   it("registers an owner, trims the name, creates a secure session and supplies RP context", async () => {
@@ -97,6 +97,7 @@ describe("passkey auth", () => {
     expect(await res.json()).toEqual({ ok: true, id: KEY });
     expect(await (await request("/me", "GET", undefined, { Cookie: cookie(res) })).json()).toEqual({
       signedIn: true,
+      hosted: false,
       hasOwner: true,
     });
     expect(registration).toHaveBeenCalledWith(
@@ -110,6 +111,7 @@ describe("passkey auth", () => {
     now += 30 * 24 * 60 * 60 * 1000;
     expect(await (await request("/me", "GET", undefined, { Cookie: cookie(res) })).json()).toEqual({
       signedIn: false,
+      hosted: false,
       hasOwner: true,
     });
   });
@@ -291,7 +293,7 @@ describe("passkey auth", () => {
     ).toBeNull();
     expect(
       await (await request("/me", "GET", undefined, { Cookie: sessionCookie })).json(),
-    ).toEqual({ signedIn: false, hasOwner: true });
+    ).toEqual({ signedIn: false, hasOwner: true, hosted: false });
   });
 
   it("rejects every Authorization header on all auth routes except GET /me", async () => {
@@ -350,7 +352,7 @@ describe("passkey auth", () => {
       Cookie: rawCookie,
     });
     expect(meWithAuth.status).toBe(200);
-    expect(await meWithAuth.json()).toEqual({ signedIn: false, hasOwner: true });
+    expect(await meWithAuth.json()).toEqual({ signedIn: false, hasOwner: true, hosted: false });
 
     // Foreign Origin on public auth POST is rejected
     const foreignLogin = await request("/login/options", "POST", undefined, {
