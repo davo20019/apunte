@@ -7,7 +7,8 @@
 //     node scripts/stripe-setup.mjs --url https://notes.example.com
 //
 // Options: --url <app address> (required), --amount <cents> (default 1200),
-// --currency <code> (default usd), --live (allow a live key), --no-wrangler.
+// --currency <code> (default usd), --live (allow a live key), --no-wrangler,
+// --shared (run on an account that already has other products or webhooks).
 
 import { spawnSync } from "node:child_process";
 
@@ -59,6 +60,25 @@ async function stripe(method, path, params) {
   const data = await res.json();
   if (!res.ok) fail(`Stripe ${method} ${path}: ${data?.error?.message ?? res.status}`);
   return data;
+}
+
+// 0. This changes account-wide settings (the default customer portal), and
+// Stripe sends every account event to every webhook. So it wants an account
+// of its own: stop if this one already serves something else.
+if (!args.includes("--shared")) {
+  const hookUrl0 = `${appUrl}/api/hosted/webhook`;
+  const others = (await stripe("GET", "/webhook_endpoints?limit=100")).data.filter(
+    (h) => h.url !== hookUrl0,
+  );
+  const products = (await stripe("GET", "/products?active=true&limit=100")).data.filter(
+    (p) => p.name !== "Apunte",
+  );
+  if (others.length || products.length) {
+    fail(
+      `this Stripe account already has ${others.length} other webhook(s) and ${products.length} other product(s). ` +
+        "Use a separate Stripe account for Apunte, or pass --shared to go ahead anyway.",
+    );
+  }
 }
 
 // 1. Price
