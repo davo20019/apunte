@@ -1,0 +1,49 @@
+{
+  "name": "apunte",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:worker": "wrangler dev",
+    "build": "vite build",
+    "test": "vitest run --project server --reporter=dot",
+    "test:web": "vitest run --project web --reporter=dot",
+    "test:scripts": "vitest run --project scripts --reporter=dot",
+    "lint": "biome check .",
+    "size": "node scripts/check-size.mjs",
+    "import:notion": "tsx scripts/import-notion.ts",
+    "export": "tsx scripts/export.ts",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@cfworker/json-schema": "^4.1.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@preact/signals": "^2.11.4",
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
+    "fflate": "^0.8.2",
+    "hono": "^4.13.23",
+    "idb-keyval": "^6.2.1",
+    "marked": "^18.3.0",
+    "preact": "^11.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@playwright/test": "^1.58.0",
+    "@types/node": "^22.13.0",
+    "fake-indexeddb": "^6.2.8",
+    "happy-dom": "^21.0.4",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.5",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.83.0"
+  },
+  "overrides": {
+    "vite": "^6.3.5"
+  }
+}

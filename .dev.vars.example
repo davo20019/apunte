@@ -1,0 +1,3 @@
+# One-time setup code for registering the first passkey.
+# Copy to .dev.vars for local development.
+SETUP_CODE=replace-with-a-random-string
