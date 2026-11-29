@@ -105,4 +105,28 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
     timeout: 15_000,
   });
   await expect(page.getByText("Done. Imported 0 notes.")).toBeVisible();
+
+  // 9. The home-screen shortcut opens a new, empty note.
+  await page.goto("/new");
+  await expect(page).toHaveURL(/\/n\/[0-9a-f-]{36}$/);
+  await expect(editor).toHaveValue("");
+
+  // 10. Sharing from another app opens the shared text as a new, saved note.
+  await page.goto(
+    "/share?title=Soup&text=Lentils%20and%20lemon&url=https%3A%2F%2Fexample.com%2Fsoup",
+  );
+  await expect(editor).toHaveValue("# Soup\n\nLentils and lemon\n\nhttps://example.com/soup");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
+
+  // 11. Shared while signed out: kept through sign-in, then opened.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.goto(
+    "/share?text=Read%20later%20https%3A%2F%2Fexample.com%2Fa&url=https%3A%2F%2Fexample.com%2Fa",
+  );
+  await page.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(editor).toHaveValue("Read later https://example.com/a");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
 });

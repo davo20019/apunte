@@ -9,6 +9,7 @@ A fast, plain-markdown notes app you host yourself.
 ## Features
 
 - **Fast and calm**: opens from the on-device cache, autosaves quietly, and keeps typed text in a local draft if the connection drops.
+- **Quick capture**: once installed on a phone, long-press the app icon for **New note**, or share text or a link from any app to Apunte to save it as a note.
 - **Passkey login**: sign in with fingerprint, face, Touch ID, or a security key. No passwords.
 - **Portable**: Cloudflare-specific code sits behind small interfaces (`NoteStore` and `FileStore`) so the app can move to another host without a rewrite.
 - **Agent-friendly**: scoped bearer tokens (`read` or `write`) work with both the JSON API and the `/mcp` endpoint. Tokens can never delete notes or manage auth, and agent edits are clearly marked (`✦`).

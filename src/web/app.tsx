@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, NoteSummary } from "../server/types.js";
 import { api, type MeAccount, type MeResponse } from "./api.js";
 import { getCachedList, setCachedList } from "./cache.js";
+import { saveDraft } from "./drafts.js";
 import { IconMark, IconPlus } from "./icons.js";
 import { passkeyOffer } from "./passkey.js";
 import { navigate, type Route, route } from "./router.js";
@@ -14,6 +15,7 @@ import { Recover } from "./screens/Recover.js";
 import { Settings } from "./screens/Settings.js";
 import { SignIn } from "./screens/SignIn.js";
 import { Welcome } from "./screens/Welcome.js";
+import { composeShared, stashShare, takeShare } from "./share.js";
 
 interface Auth {
   checked: boolean;
@@ -166,6 +168,25 @@ export function App() {
     if (current.screen !== "import" || ImportView) return;
     void import("./screens/Import.js").then((m) => setImportView(() => m.Import));
   }, [current.screen, ImportView]);
+
+  // Shared from another app: open it as a new note, or keep it until after sign-in.
+  useEffect(() => {
+    const shared = current.screen === "share" ? composeShared(current) : null;
+    if (!auth.signedIn) {
+      if (shared) stashShare(shared);
+      return;
+    }
+    const body = shared ?? takeShare();
+    if (shared !== null) takeShare();
+    if (!body || lapsed) {
+      if (current.screen === "share") navigate("/", { replace: true });
+      return;
+    }
+    const id = crypto.randomUUID();
+    // A draft is saved like typing: the editor opens it and sends it with the usual checks.
+    saveDraft({ id, body, baseVersion: 0, at: Date.now() });
+    navigate(`/n/${id}`, { replace: true });
+  }, [current, auth.signedIn, lapsed]);
 
   // Redirect /new to a freshly generated UUID note
   useEffect(() => {

@@ -4,6 +4,7 @@ export type Route =
   | { screen: "list" }
   | { screen: "editor"; id: string }
   | { screen: "new" }
+  | { screen: "share"; title: string; text: string; url: string }
   | { screen: "settings" }
   | { screen: "import" }
   | { screen: "login" }
@@ -23,6 +24,10 @@ export function parseRoute(urlOrPath: string): Route {
 
   if (path === "/") return { screen: "list" };
   if (path === "/new") return { screen: "new" };
+  if (path === "/share") {
+    const get = (name: string) => url.searchParams.get(name) ?? "";
+    return { screen: "share", title: get("title"), text: get("text"), url: get("url") };
+  }
   if (path === "/settings") return { screen: "settings" };
   if (path === "/import") return { screen: "import" };
   if (path === "/login") return { screen: "login" };

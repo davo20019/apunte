@@ -10,6 +10,14 @@ describe("router", () => {
     expect(parseRoute("/new")).toEqual({ screen: "new" });
     expect(parseRoute("/settings")).toEqual({ screen: "settings" });
     expect(parseRoute("/import")).toEqual({ screen: "import" });
+    expect(parseRoute("/new")).toEqual({ screen: "new" });
+    expect(parseRoute("/share?title=T&text=Hello%20there&url=https%3A%2F%2Fx.test")).toEqual({
+      screen: "share",
+      title: "T",
+      text: "Hello there",
+      url: "https://x.test",
+    });
+    expect(parseRoute("/share")).toEqual({ screen: "share", title: "", text: "", url: "" });
     expect(parseRoute("/login")).toEqual({ screen: "login" });
     expect(parseRoute("/setup?code=abc")).toEqual({ screen: "setup", code: "abc" });
     expect(parseRoute("/setup")).toEqual({ screen: "setup", code: null });
