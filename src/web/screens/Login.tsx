@@ -2,7 +2,7 @@ import type {
   PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { ApiError, api } from "../api.js";
 import { navigate } from "../router.js";
 
@@ -18,6 +18,12 @@ export function Login({ mode, initialCode, hasOwner, onSignedIn }: LoginProps) {
   const [name, setName] = useState("This device");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode === "setup" && initialCode && typeof window !== "undefined") {
+      window.history.replaceState(null, "", "/setup");
+    }
+  }, [mode, initialCode]);
 
   async function handleSetup(e: Event) {
     e.preventDefault();

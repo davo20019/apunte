@@ -251,14 +251,16 @@ function isJunk(path: string): boolean {
   return parts.includes("__MACOSX") || parts[parts.length - 1] === ".DS_Store";
 }
 
-function addEntry(out: Map<string, Uint8Array>, path: string, data: Uint8Array): void {
+const MAX_ZIP_DEPTH = 5;
+
+function addEntry(out: Map<string, Uint8Array>, path: string, data: Uint8Array, depth = 0): void {
   const clean = posix.normalize(path.replace(/\\/g, "/")).replace(/^\/+/, "");
   if (clean === "." || clean.startsWith("../") || isJunk(clean)) return;
-  if (/\.zip$/i.test(clean)) {
+  if (/\.zip$/i.test(clean) && depth < MAX_ZIP_DEPTH) {
     // Notion splits big exports into inner zips; unpack them in place.
     const parent = posix.dirname(clean);
     try {
-      addZip(out, parent === "." ? "" : `${parent}/`, data);
+      addZip(out, parent === "." ? "" : `${parent}/`, data, depth + 1);
       return;
     } catch {
       // Not a readable zip: keep it as an ordinary file.
@@ -267,11 +269,11 @@ function addEntry(out: Map<string, Uint8Array>, path: string, data: Uint8Array):
   out.set(clean, data);
 }
 
-function addZip(out: Map<string, Uint8Array>, prefix: string, zip: Uint8Array): void {
+function addZip(out: Map<string, Uint8Array>, prefix: string, zip: Uint8Array, depth = 0): void {
   const entries = unzipSync(zip);
   for (const [name, data] of Object.entries(entries)) {
     if (name.endsWith("/") || name.endsWith("\\")) continue;
-    addEntry(out, prefix + name, data);
+    addEntry(out, prefix + name, data, depth);
   }
 }
 

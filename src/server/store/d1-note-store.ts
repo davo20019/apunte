@@ -501,7 +501,10 @@ export class D1NoteStore implements NoteStore {
   }
 
   async setPasskeyCounter(id: string, counter: number): Promise<void> {
-    await this.db.prepare("UPDATE passkeys SET counter = ? WHERE id = ?").bind(counter, id).run();
+    await this.db
+      .prepare("UPDATE passkeys SET counter = MAX(counter, ?) WHERE id = ?")
+      .bind(counter, id)
+      .run();
   }
 
   async deletePasskey(userId: string, id: string): Promise<boolean> {

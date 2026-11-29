@@ -101,7 +101,7 @@ describe("auth middleware and tokens", () => {
     expect(basicAuth.status).toBe(401);
 
     // Expired session cookie -> 401
-    await deps.notes.createSession("expired-sess", userId, 10_000);
+    await deps.notes.createSession(await hashToken("expired-sess"), userId, 10_000);
     now = 10_000;
     const expiredRes = await app.request(`${ORIGIN}/api/tokens`, {
       headers: { Cookie: "apunte_session=expired-sess" },

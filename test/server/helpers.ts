@@ -1,7 +1,7 @@
 import { applyD1Migrations, env, reset } from "cloudflare:test";
 import type { Hono } from "hono";
 import { createApp } from "../../src/server/app.js";
-import { newToken } from "../../src/server/auth/tokens.js";
+import { hashToken, newToken } from "../../src/server/auth/tokens.js";
 import { D1NoteStore } from "../../src/server/store/d1-note-store.js";
 import { R2FileStore } from "../../src/server/store/r2-file-store.js";
 import type { Deps, Principal } from "../../src/server/types.js";
@@ -29,7 +29,7 @@ export async function testApp(opts?: { setupCode?: string | null; now?: () => nu
   const userId = await notes.ensureOwner(now);
 
   const sessionId = crypto.randomUUID();
-  await notes.createSession(sessionId, userId, now + 30 * 24 * 60 * 60 * 1000);
+  await notes.createSession(await hashToken(sessionId), userId, now + 30 * 24 * 60 * 60 * 1000);
 
   const read = newToken();
   const readTokenId = crypto.randomUUID();

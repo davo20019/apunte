@@ -10,6 +10,7 @@ import type { Deps, Principal } from "./types.js";
 const SECURITY_HEADERS = [
   ["X-Content-Type-Options", "nosniff"],
   ["Referrer-Policy", "same-origin"],
+  ["X-Frame-Options", "DENY"],
 ] as const;
 
 export function createApp(

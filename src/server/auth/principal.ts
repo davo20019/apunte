@@ -31,7 +31,8 @@ export async function resolveSession(
 ): Promise<Extract<Principal, { kind: "session" }> | null> {
   const sessionId = getCookie(c, SESSION_COOKIE_NAME);
   if (!sessionId) return null;
-  const session = await deps.notes.getSession(sessionId, deps.now());
+  const sessionHash = await hashToken(sessionId);
+  const session = await deps.notes.getSession(sessionHash, deps.now());
   if (!session) return null;
   return { kind: "session", userId: session.userId };
 }

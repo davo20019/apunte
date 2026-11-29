@@ -48,9 +48,36 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       }
     }
 
+    const MAX_JSON_BYTES = MAX_NOTE_BYTES + 512 * 1024;
     let raw: unknown;
     try {
-      raw = await c.req.json();
+      const stream = c.req.raw.body;
+      if (!stream) return c.json({ error: "invalid_json" }, 400);
+      const reader = stream.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > MAX_JSON_BYTES) {
+            await reader.cancel();
+            return c.json({ error: "too_large" }, 413);
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const buf = new Uint8Array(total);
+      let off = 0;
+      for (const ch of chunks) {
+        buf.set(ch, off);
+        off += ch.byteLength;
+      }
+      raw = JSON.parse(new TextDecoder().decode(buf));
     } catch {
       return c.json({ error: "invalid_json" }, 400);
     }

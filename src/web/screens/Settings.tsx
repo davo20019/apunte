@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { Scope, TokenInfo } from "../../server/types.js";
 import { ApiError, api } from "../api.js";
 import { clearCache } from "../cache.js";
+import { clearAllDrafts } from "../drafts.js";
 import { navigate } from "../router.js";
 
 interface SettingsProps {
@@ -121,11 +122,14 @@ export function Settings({ onSignedOut }: SettingsProps) {
   }
 
   async function handleSignOut() {
+    setError(null);
     try {
       await api.logout();
-    } finally {
       await clearCache();
+      clearAllDrafts();
       onSignedOut();
+    } catch {
+      setError("Could not sign out. Check your connection and try again.");
     }
   }
 
@@ -172,7 +176,7 @@ export function Settings({ onSignedOut }: SettingsProps) {
             <input
               class="input"
               type="text"
-              placeholder="New passkey name (e.g. Phone)"
+              placeholder="Passkey name"
               aria-label="New passkey name"
               value={passkeyName}
               onInput={(e) => setPasskeyName(e.currentTarget.value)}
@@ -213,7 +217,7 @@ export function Settings({ onSignedOut }: SettingsProps) {
             <input
               class="input"
               type="text"
-              placeholder="Token name (e.g. Claude on laptop)"
+              placeholder="Token name"
               aria-label="Token name"
               value={tokenName}
               onInput={(e) => setTokenName(e.currentTarget.value)}

@@ -17,6 +17,7 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_TTL_MS,
 } from "./principal.js";
+import { hashToken } from "./tokens.js";
 
 export interface Verifier {
   verifyRegistration(a: {
@@ -42,7 +43,7 @@ const defaultVerifier: Verifier = {
         expectedChallenge: challenge,
         expectedOrigin: origin,
         expectedRPID: rpId,
-        requireUserVerification: false,
+        requireUserVerification: true,
       });
       return result.verified ? result.registrationInfo.credential : null;
     } catch {
@@ -57,7 +58,7 @@ const defaultVerifier: Verifier = {
         expectedOrigin: origin,
         expectedRPID: rpId,
         credential: { ...passkey, publicKey: new Uint8Array(passkey.publicKey) },
-        requireUserVerification: false,
+        requireUserVerification: true,
       });
       return result.verified ? { newCounter: result.authenticationInfo.newCounter } : null;
     } catch {
@@ -67,7 +68,16 @@ const defaultVerifier: Verifier = {
 };
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const MAX_AUTH_BODY_BYTES = 64 * 1024;
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "Lax", path: "/" } as const;
+
+function randomSessionId(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 
 async function validSetupCode(expected: string | null, supplied: unknown): Promise<boolean> {
   if (!expected || typeof supplied !== "string") return false;
@@ -79,15 +89,53 @@ async function validSetupCode(expected: string | null, supplied: unknown): Promi
   return difference === 0;
 }
 
-async function readBody(c: Context): Promise<Record<string, unknown> | null> {
-  try {
-    const body: unknown = await c.req.json();
-    return body && typeof body === "object" && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
+async function readBody(
+  c: Context,
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; status: 400 | 413 }> {
+  const cl = Number(c.req.header("Content-Length"));
+  if (Number.isFinite(cl) && cl > MAX_AUTH_BODY_BYTES) {
+    return { ok: false, status: 413 };
   }
+  const stream = c.req.raw.body;
+  if (!stream) return { ok: false, status: 400 };
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > MAX_AUTH_BODY_BYTES) {
+        await reader.cancel();
+        return { ok: false, status: 413 };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    const body: unknown = JSON.parse(new TextDecoder().decode(out));
+    return body && typeof body === "object" && !Array.isArray(body)
+      ? { ok: true, data: body as Record<string, unknown> }
+      : { ok: false, status: 400 };
+  } catch {
+    return { ok: false, status: 400 };
+  }
+}
+
+function hasForeignOrigin(c: Context): boolean {
+  const origin = c.req.header("Origin");
+  if (!origin) return false;
+  return origin !== new URL(c.req.url).origin;
 }
 
 export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) {
@@ -99,9 +147,10 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
   }>();
 
   async function startSession(c: Context, userId: string) {
-    const id = crypto.randomUUID();
-    await deps.notes.createSession(id, userId, deps.now() + SESSION_TTL_MS);
-    setCookie(c, SESSION_COOKIE_NAME, id, { ...cookieOptions, maxAge: SESSION_TTL_MS / 1000 });
+    const plain = randomSessionId();
+    const hash = await hashToken(plain);
+    await deps.notes.createSession(hash, userId, deps.now() + SESSION_TTL_MS);
+    setCookie(c, SESSION_COOKIE_NAME, plain, { ...cookieOptions, maxAge: SESSION_TTL_MS / 1000 });
   }
 
   async function storeChallenge(challenge: string) {
@@ -117,11 +166,15 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     ) {
       return c.json({ error: "session_required" }, 403);
     }
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && hasForeignOrigin(c)) {
+      return c.json({ error: "bad_origin" }, 403);
+    }
     await next();
   });
 
   app.get("/me", async (c) => {
-    const session = await resolveSession(c, deps);
+    const hasAuth = c.req.header("Authorization") !== undefined;
+    const session = hasAuth ? null : await resolveSession(c, deps);
     return c.json({
       signedIn: session !== null,
       hasOwner: (await deps.notes.getOwnerId()) !== null,
@@ -129,8 +182,14 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
   });
 
   app.use("/register/*", async (c, next) => {
-    const body = await readBody(c);
-    if (!body) return c.json({ error: "invalid_input" }, 400);
+    const parsed = await readBody(c);
+    if (!parsed.ok) {
+      return c.json(
+        { error: parsed.status === 413 ? "too_large" : "invalid_input" },
+        parsed.status,
+      );
+    }
+    const body = parsed.data;
     const session = await resolveSession(c, deps);
     const setup = await validSetupCode(deps.setupCode, body.setupCode);
     if (!session && !setup) return c.json({ error: "forbidden" }, 403);
@@ -149,6 +208,10 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
       rpName: "Apunte",
       rpID: new URL(c.req.url).hostname,
       userName: "owner",
+      authenticatorSelection: {
+        residentKey: "preferred",
+        userVerification: "required",
+      },
       excludeCredentials: passkeys.map(({ id }) => ({ id })),
     });
     return c.json({ challengeId: await storeChallenge(options.challenge), options });
@@ -183,15 +246,21 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     const passkeys = owner ? await deps.notes.listPasskeys(owner) : [];
     const options = await generateAuthenticationOptions({
       rpID: new URL(c.req.url).hostname,
-      userVerification: "preferred",
+      userVerification: "required",
       allowCredentials: passkeys.map(({ id }) => ({ id })),
     });
     return c.json({ challengeId: await storeChallenge(options.challenge), options });
   });
 
   app.post("/login/verify", async (c) => {
-    const body = await readBody(c);
-    if (!body) return c.json({ error: "invalid_input" }, 400);
+    const parsed = await readBody(c);
+    if (!parsed.ok) {
+      return c.json(
+        { error: parsed.status === 413 ? "too_large" : "invalid_input" },
+        parsed.status,
+      );
+    }
+    const body = parsed.data;
     const challenge =
       typeof body.challengeId === "string"
         ? await deps.notes.takeChallenge(body.challengeId, deps.now())
@@ -219,7 +288,7 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     const session = await resolveSession(c, deps);
     if (session && !checkOrigin(c)) return c.json({ error: "bad_origin" }, 403);
     const id = getCookie(c, SESSION_COOKIE_NAME);
-    if (id) await deps.notes.deleteSession(id);
+    if (id) await deps.notes.deleteSession(await hashToken(id));
     setCookie(c, SESSION_COOKIE_NAME, "", { ...cookieOptions, maxAge: 0 });
     return c.body(null, 204);
   });

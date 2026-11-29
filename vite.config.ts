@@ -8,7 +8,7 @@ function copyStaticPwaFiles() {
     closeBundle() {
       const srcDir = path.resolve(__dirname, "src/web");
       const outDir = path.resolve(__dirname, "dist/web");
-      for (const rel of ["manifest.webmanifest", "sw.js", "icons"]) {
+      for (const rel of ["manifest.webmanifest", "sw.js", "icons", "_headers"]) {
         const from = path.join(srcDir, rel);
         const to = path.join(outDir, rel);
         if (fs.existsSync(from)) {

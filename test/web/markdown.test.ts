@@ -39,4 +39,9 @@ describe("markdown preview sanitization", () => {
     expect(isSafeUrl("javascript&#58;alert(1)")).toBe(false);
     expect(isSafeUrl("data:image/svg+xml,<svg/>")).toBe(false);
   });
+
+  it("handles out-of-range numeric HTML entities without throwing", async () => {
+    const html = await renderSafeMarkdown("[x](&#x110000;) [y](&#99999999;)");
+    expect(typeof html).toBe("string");
+  });
 });

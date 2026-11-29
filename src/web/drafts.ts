@@ -47,6 +47,19 @@ export function clearDraft(id: string): void {
   }
 }
 
+export function clearAllDrafts(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch {
+    // Storage is optional.
+  }
+}
+
 export function listDrafts(): Draft[] {
   try {
     const drafts: Draft[] = [];

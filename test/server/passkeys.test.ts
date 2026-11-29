@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/server/app.js";
 import type { Verifier } from "../../src/server/auth/passkeys.js";
-import { newToken } from "../../src/server/auth/tokens.js";
+import { hashToken, newToken } from "../../src/server/auth/tokens.js";
 import { D1NoteStore } from "../../src/server/store/d1-note-store.js";
 import { R2FileStore } from "../../src/server/store/r2-file-store.js";
 import type { Deps } from "../../src/server/types.js";
@@ -332,5 +332,38 @@ describe("passkey auth", () => {
         expect(await res.json()).toEqual({ error: "session_required" });
       }
     }
+  });
+
+  it("hashes session tokens at rest, rejects foreign Origin on auth POSTs, caps body size, and enforces /me precedence", async () => {
+    const first = await register();
+    const rawCookie = cookie(first);
+    const plainSessionId = rawCookie.replace(/^apunte_session=/, "");
+
+    // Plaintext session cookie must not be stored as the session id in D1; its SHA-256 hash is stored
+    expect(await deps.notes.getSession(plainSessionId, now)).toBeNull();
+    expect(await deps.notes.getSession(await hashToken(plainSessionId), now)).not.toBeNull();
+
+    // GET /me with Authorization header alongside a valid cookie must not report signedIn: true
+    const meWithAuth = await request("/me", "GET", undefined, {
+      Authorization: "Bearer garbage",
+      Cookie: rawCookie,
+    });
+    expect(meWithAuth.status).toBe(200);
+    expect(await meWithAuth.json()).toEqual({ signedIn: false, hasOwner: true });
+
+    // Foreign Origin on public auth POST is rejected
+    const foreignLogin = await request("/login/options", "POST", undefined, {
+      Origin: "https://evil.example",
+    });
+    expect(foreignLogin.status).toBe(403);
+    expect(await foreignLogin.json()).toEqual({ error: "bad_origin" });
+
+    // Oversized auth body (>64 KiB) gets 413 before JSON parsing
+    const hugeRes = await request("/register/options", "POST", {
+      name: "a".repeat(70 * 1024),
+      setupCode: "secret",
+    });
+    expect(hugeRes.status).toBe(413);
+    expect(await hugeRes.json()).toEqual({ error: "too_large" });
   });
 });
