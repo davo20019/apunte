@@ -1,0 +1,359 @@
+import { describe, expect, it } from "vitest";
+import type { NoteStore } from "../../src/server/store/note-store.js";
+
+export function runNoteStoreContract(name: string, make: () => Promise<NoteStore>) {
+  describe(`${name} NoteStore contract`, () => {
+    it("create returns version 1 and derived title", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const res = await store.saveNote(userId, {
+        id: "00000000-0000-4000-8000-000000000001",
+        body: "# Groceries\nmilk, eggs",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.note.version).toBe(1);
+        expect(res.note.title).toBe("Groceries");
+        expect(res.note.body).toBe("# Groceries\nmilk, eggs");
+        expect(res.note.updatedBy).toBe("owner");
+        expect(res.note.createdAt).toBe(1000);
+        expect(res.note.updatedAt).toBe(1000);
+        expect(res.note.deletedAt).toBeNull();
+      }
+    });
+
+    it("update with the right base version returns version 2", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const id = "00000000-0000-4000-8000-000000000002";
+      await store.saveNote(userId, {
+        id,
+        body: "# V1\none",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+      const res = await store.saveNote(userId, {
+        id,
+        body: "# V2\ntwo",
+        baseVersion: 1,
+        actor: "tok-1",
+        now: 2000,
+      });
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.note.version).toBe(2);
+        expect(res.note.title).toBe("V2");
+        expect(res.note.updatedBy).toBe("tok-1");
+        expect(res.note.createdAt).toBe(1000);
+        expect(res.note.updatedAt).toBe(2000);
+      }
+    });
+
+    it("update with a stale base version returns ok:false with current note and changes nothing", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const id = "00000000-0000-4000-8000-000000000003";
+      await store.saveNote(userId, {
+        id,
+        body: "# V1\none",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+      await store.saveNote(userId, {
+        id,
+        body: "# V2\ntwo",
+        baseVersion: 1,
+        actor: "owner",
+        now: 2000,
+      });
+
+      const stale = await store.saveNote(userId, {
+        id,
+        body: "# Stale",
+        baseVersion: 1,
+        actor: "owner",
+        now: 3000,
+      });
+      expect(stale.ok).toBe(false);
+      if (!stale.ok) {
+        expect(stale.conflict.version).toBe(2);
+        expect(stale.conflict.body).toBe("# V2\ntwo");
+      }
+      const current = await store.getNote(userId, id);
+      expect(current?.body).toBe("# V2\ntwo");
+      expect(current?.version).toBe(2);
+    });
+
+    it("create over an existing id returns conflict", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const id = "00000000-0000-4000-8000-000000000004";
+      await store.saveNote(userId, {
+        id,
+        body: "# First",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+      const dup = await store.saveNote(userId, {
+        id,
+        body: "# Second",
+        baseVersion: 0,
+        actor: "owner",
+        now: 2000,
+      });
+      expect(dup.ok).toBe(false);
+      if (!dup.ok) {
+        expect(dup.conflict.title).toBe("First");
+      }
+    });
+
+    it("create over a soft-deleted id returns conflict", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const id = "00000000-0000-4000-8000-000000000005";
+      await store.saveNote(userId, {
+        id,
+        body: "# Deleted",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+      await store.deleteNote(userId, id, 1500);
+
+      const res = await store.saveNote(userId, {
+        id,
+        body: "# Resurrect",
+        baseVersion: 0,
+        actor: "owner",
+        now: 2000,
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.conflict.deletedAt).toBe(1500);
+      }
+    });
+
+    it("force overwrites and undeletes", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const id = "00000000-0000-4000-8000-000000000006";
+      await store.saveNote(userId, {
+        id,
+        body: "# Old",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+      await store.deleteNote(userId, id, 1500);
+
+      const res = await store.saveNote(userId, {
+        id,
+        body: "# Forced",
+        baseVersion: 0,
+        actor: "tok-1",
+        now: 2000,
+        force: true,
+      });
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.note.version).toBe(2);
+        expect(res.note.deletedAt).toBeNull();
+        expect(res.note.title).toBe("Forced");
+      }
+      expect(await store.getNote(userId, id)).not.toBeNull();
+    });
+
+    it("two concurrent updates from the same base version: exactly one ok:true", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const id = "00000000-0000-4000-8000-000000000007";
+      await store.saveNote(userId, {
+        id,
+        body: "# Base",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+
+      const [a, b] = await Promise.all([
+        store.saveNote(userId, { id, body: "# Edit A", baseVersion: 1, actor: "owner", now: 2000 }),
+        store.saveNote(userId, { id, body: "# Edit B", baseVersion: 1, actor: "tok-1", now: 2001 }),
+      ]);
+      const wins = [a, b].filter((r) => r.ok);
+      const losses = [a, b].filter((r) => !r.ok);
+      expect(wins).toHaveLength(1);
+      expect(losses).toHaveLength(1);
+    });
+
+    it("getNote returns null after deleteNote, getNoteAny still returns it", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const id = "00000000-0000-4000-8000-000000000008";
+      await store.saveNote(userId, {
+        id,
+        body: "# Gone",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+
+      expect(await store.deleteNote(userId, id, 2000)).toBe(true);
+      expect(await store.deleteNote(userId, id, 2001)).toBe(false);
+      expect(await store.getNote(userId, id)).toBeNull();
+      const any = await store.getNoteAny(userId, id);
+      expect(any).not.toBeNull();
+      expect(any?.deletedAt).toBe(2000);
+    });
+
+    it("listNotes is newest first, excludes deleted, pages 50 over 120 notes with no repeats or gaps", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const deletedId = "00000000-0000-4000-8000-999999999999";
+      await store.saveNote(userId, {
+        id: deletedId,
+        body: "# Del",
+        baseVersion: 0,
+        actor: "owner",
+        now: 999999,
+      });
+      await store.deleteNote(userId, deletedId, 1000000);
+
+      for (let i = 0; i < 120; i++) {
+        const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+        await store.saveNote(userId, {
+          id,
+          body: `# Note ${i}\nbody ${i}`,
+          baseVersion: 0,
+          actor: "owner",
+          now: 1000 + Math.floor(i / 2), // intentionally create ties on updated_at
+        });
+      }
+
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await store.listNotes(userId, { limit: 50, cursor });
+        pages++;
+        for (const n of page.notes) {
+          seen.push(n.id);
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+
+      expect(pages).toBe(3);
+      expect(seen).toHaveLength(120);
+      expect(new Set(seen).size).toBe(120);
+      expect(seen).not.toContain(deletedId);
+      // Verify newest first
+      const firstPage = await store.listNotes(userId, { limit: 5 });
+      for (let i = 1; i < firstPage.notes.length; i++) {
+        const prev = firstPage.notes[i - 1];
+        const curr = firstPage.notes[i];
+        expect(prev).toBeDefined();
+        expect(curr).toBeDefined();
+        if (prev && curr) {
+          expect(prev.updatedAt).toBeGreaterThanOrEqual(curr.updatedAt);
+        }
+      }
+    });
+
+    it("search finds by title word, body word, prefix of last word, and ignores diacritics", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      await store.saveNote(userId, {
+        id: "00000000-0000-4000-8000-000000000010",
+        body: "# Groceries\nmilk and eggs",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+      await store.saveNote(userId, {
+        id: "00000000-0000-4000-8000-000000000011",
+        body: "# Travel\nVisit the café in Madrid",
+        baseVersion: 0,
+        actor: "owner",
+        now: 2000,
+      });
+
+      const byTitle = await store.listNotes(userId, { q: "Groceries", limit: 50 });
+      expect(byTitle.notes.map((n) => n.title)).toEqual(["Groceries"]);
+
+      const byBody = await store.listNotes(userId, { q: "eggs", limit: 50 });
+      expect(byBody.notes.map((n) => n.title)).toEqual(["Groceries"]);
+
+      const byPrefix = await store.listNotes(userId, { q: "groc", limit: 50 });
+      expect(byPrefix.notes.map((n) => n.title)).toEqual(["Groceries"]);
+
+      const byDiacritic = await store.listNotes(userId, { q: "cafe", limit: 50 });
+      expect(byDiacritic.notes.map((n) => n.title)).toEqual(["Travel"]);
+    });
+
+    it("Review Focus 1: FTS special characters never throw", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      await store.saveNote(userId, {
+        id: "00000000-0000-4000-8000-000000000012",
+        body: "# Milk\nmilk and cookies",
+        baseVersion: 0,
+        actor: "owner",
+        now: 1000,
+      });
+
+      const queries = ['"', "*", "-milk", "title:x", "(", "NEAR", "🙂", 'a"b'];
+      for (const q of queries) {
+        const res = await store.listNotes(userId, { q, limit: 50 });
+        expect(Array.isArray(res.notes)).toBe(true);
+      }
+    });
+
+    it("findBySourceRef matches on source + ref only", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      await store.saveNote(userId, {
+        id: "00000000-0000-4000-8000-000000000013",
+        body: "# Kindle Notebook",
+        baseVersion: 0,
+        actor: "kindle",
+        source: "kindle",
+        sourceRef: "notebook-1",
+        now: 1000,
+      });
+
+      const found = await store.findBySourceRef(userId, "kindle", "notebook-1");
+      expect(found?.title).toBe("Kindle Notebook");
+      expect(await store.findBySourceRef(userId, "notion", "notebook-1")).toBeNull();
+      expect(await store.findBySourceRef(userId, "kindle", "notebook-2")).toBeNull();
+    });
+
+    it("notes of another userId are never returned by any method", async () => {
+      const store = await make();
+      const u1 = await store.ensureOwner(1000);
+      const u2 = "other-user-id";
+      const id = "00000000-0000-4000-8000-000000000014";
+      await store.saveNote(u1, {
+        id,
+        body: "# Secret\nprivate note",
+        baseVersion: 0,
+        actor: "owner",
+        source: "notion",
+        sourceRef: "ref-1",
+        now: 1000,
+      });
+
+      expect(await store.getNote(u2, id)).toBeNull();
+      expect(await store.getNoteAny(u2, id)).toBeNull();
+      expect((await store.listNotes(u2, { limit: 50 })).notes).toHaveLength(0);
+      expect((await store.listNotes(u2, { q: "Secret", limit: 50 })).notes).toHaveLength(0);
+      expect(await store.findBySourceRef(u2, "notion", "ref-1")).toBeNull();
+      expect((await store.allNotes(u2, null, 50)).notes).toHaveLength(0);
+      expect(await store.deleteNote(u2, id, 2000)).toBe(false);
+    });
+  });
+}

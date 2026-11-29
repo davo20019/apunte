@@ -1,0 +1,420 @@
+import { deriveTitle, makeSnippet } from "../title.js";
+import type { Note, NoteSummary, SaveNoteInput, SaveResult } from "../types.js";
+import { toFtsQuery } from "./fts.js";
+import type { NoteStore } from "./note-store.js";
+
+interface NoteRow {
+  id: string;
+  user_id: string;
+  title: string;
+  body: string;
+  path: string | null;
+  source: string | null;
+  source_ref: string | null;
+  version: number;
+  updated_by: string;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+interface SearchRow extends NoteRow {
+  fts_snippet: string | null;
+}
+
+function rowToNote(row: NoteRow): Note {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    title: row.title,
+    body: row.body,
+    path: row.path,
+    source: row.source,
+    sourceRef: row.source_ref,
+    version: row.version,
+    updatedBy: row.updated_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+  };
+}
+
+function rowToSummary(row: NoteRow, snippet?: string | null): NoteSummary {
+  const cleanSnippet =
+    snippet && snippet.trim().length > 0
+      ? snippet.replace(/\s+/g, " ").trim().slice(0, 120)
+      : makeSnippet(row.body);
+  return {
+    id: row.id,
+    title: row.title,
+    path: row.path,
+    updatedAt: row.updated_at,
+    updatedBy: row.updated_by,
+    snippet: cleanSnippet,
+  };
+}
+
+function encodeBase64Url(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function decodeBase64Url(token: string): string | null {
+  try {
+    const padded =
+      token.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (token.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function encodeListCursor(updatedAt: number, id: string): string {
+  return encodeBase64Url(`${updatedAt}:${id}`);
+}
+
+function decodeListCursor(cursor: string): { updatedAt: number; id: string } | null {
+  const decoded = decodeBase64Url(cursor);
+  if (!decoded) return null;
+  const idx = decoded.indexOf(":");
+  if (idx === -1) return null;
+  const updatedAt = Number(decoded.slice(0, idx));
+  const id = decoded.slice(idx + 1);
+  if (!Number.isFinite(updatedAt) || id.length === 0) return null;
+  return { updatedAt, id };
+}
+
+function encodeSearchCursor(offset: number): string {
+  return encodeBase64Url(`offset:${offset}`);
+}
+
+function decodeSearchCursor(cursor: string): number {
+  const decoded = decodeBase64Url(cursor);
+  if (!decoded?.startsWith("offset:")) return 0;
+  const n = Number(decoded.slice("offset:".length));
+  return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+export class D1NoteStore implements NoteStore {
+  constructor(private readonly db: D1Database) {}
+
+  async ensureOwner(now: number): Promise<string> {
+    const existing = await this.getOwnerId();
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    await this.db
+      .prepare("INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)")
+      .bind(id, now)
+      .run();
+    const row = await this.db
+      .prepare("SELECT id FROM users ORDER BY created_at ASC LIMIT 1")
+      .first<{ id: string }>();
+    return row ? row.id : id;
+  }
+
+  async getOwnerId(): Promise<string | null> {
+    const row = await this.db
+      .prepare("SELECT id FROM users ORDER BY created_at ASC LIMIT 1")
+      .first<{ id: string }>();
+    return row ? row.id : null;
+  }
+
+  async listNotes(
+    userId: string,
+    opts: { q?: string; cursor?: string; limit: number },
+  ): Promise<{ notes: NoteSummary[]; nextCursor: string | null }> {
+    const limit = Math.max(1, opts.limit);
+    const ftsQuery = opts.q ? toFtsQuery(opts.q) : null;
+
+    if (ftsQuery) {
+      const offset = opts.cursor ? decodeSearchCursor(opts.cursor) : 0;
+      try {
+        const { results } = await this.db
+          .prepare(
+            `SELECT n.*, snippet(notes_fts, 1, '', '', '…', 24) AS fts_snippet
+             FROM notes_fts
+             JOIN notes n ON n.rowid = notes_fts.rowid
+             WHERE notes_fts MATCH ? AND n.user_id = ? AND n.deleted_at IS NULL
+             ORDER BY bm25(notes_fts) ASC, n.updated_at DESC, n.id DESC
+             LIMIT ? OFFSET ?`,
+          )
+          .bind(ftsQuery, userId, limit + 1, offset)
+          .all<SearchRow>();
+
+        const hasMore = results.length > limit;
+        const page = hasMore ? results.slice(0, limit) : results;
+        return {
+          notes: page.map((r) => rowToSummary(r, r.fts_snippet)),
+          nextCursor: hasMore ? encodeSearchCursor(offset + limit) : null,
+        };
+      } catch {
+        return { notes: [], nextCursor: null };
+      }
+    }
+
+    const decoded = opts.cursor ? decodeListCursor(opts.cursor) : null;
+    const stmt = decoded
+      ? this.db
+          .prepare(
+            `SELECT * FROM notes
+             WHERE user_id = ? AND deleted_at IS NULL
+               AND (updated_at < ? OR (updated_at = ? AND id < ?))
+             ORDER BY updated_at DESC, id DESC
+             LIMIT ?`,
+          )
+          .bind(userId, decoded.updatedAt, decoded.updatedAt, decoded.id, limit + 1)
+      : this.db
+          .prepare(
+            `SELECT * FROM notes
+             WHERE user_id = ? AND deleted_at IS NULL
+             ORDER BY updated_at DESC, id DESC
+             LIMIT ?`,
+          )
+          .bind(userId, limit + 1);
+
+    const { results } = await stmt.all<NoteRow>();
+    const hasMore = results.length > limit;
+    const page = hasMore ? results.slice(0, limit) : results;
+    const last = page[page.length - 1];
+    return {
+      notes: page.map((r) => rowToSummary(r)),
+      nextCursor: hasMore && last ? encodeListCursor(last.updated_at, last.id) : null,
+    };
+  }
+
+  async getNote(userId: string, id: string): Promise<Note | null> {
+    const row = await this.db
+      .prepare("SELECT * FROM notes WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+      .bind(id, userId)
+      .first<NoteRow>();
+    return row ? rowToNote(row) : null;
+  }
+
+  async getNoteAny(userId: string, id: string): Promise<Note | null> {
+    const row = await this.db
+      .prepare("SELECT * FROM notes WHERE id = ? AND user_id = ?")
+      .bind(id, userId)
+      .first<NoteRow>();
+    return row ? rowToNote(row) : null;
+  }
+
+  async saveNote(userId: string, input: SaveNoteInput): Promise<SaveResult> {
+    const title = deriveTitle(input.body);
+    const createdAt = input.createdAt ?? input.now;
+    const updatedAt = input.updatedAt ?? input.now;
+
+    if (input.force) {
+      const existing = await this.getNoteAny(userId, input.id);
+      if (!existing) {
+        await this.db
+          .prepare(
+            `INSERT INTO notes (id, user_id, title, body, path, source, source_ref, version, updated_by, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULL)`,
+          )
+          .bind(
+            input.id,
+            userId,
+            title,
+            input.body,
+            input.path ?? null,
+            input.source ?? null,
+            input.sourceRef ?? null,
+            input.actor,
+            createdAt,
+            updatedAt,
+          )
+          .run();
+      } else {
+        await this.db
+          .prepare(
+            `UPDATE notes
+             SET title = ?,
+                 body = ?,
+                 path = ?,
+                 source = ?,
+                 source_ref = ?,
+                 version = version + 1,
+                 updated_by = ?,
+                 created_at = ?,
+                 updated_at = ?,
+                 deleted_at = NULL
+             WHERE id = ? AND user_id = ?`,
+          )
+          .bind(
+            title,
+            input.body,
+            input.path !== undefined ? input.path : existing.path,
+            input.source !== undefined ? input.source : existing.source,
+            input.sourceRef !== undefined ? input.sourceRef : existing.sourceRef,
+            input.actor,
+            input.createdAt ?? existing.createdAt,
+            updatedAt,
+            input.id,
+            userId,
+          )
+          .run();
+      }
+      const saved = await this.getNoteAny(userId, input.id);
+      if (!saved) throw new Error("Failed to reload saved note");
+      return { ok: true, note: saved };
+    }
+
+    if (input.baseVersion === 0) {
+      const inserted = await this.db
+        .prepare(
+          `INSERT OR IGNORE INTO notes (id, user_id, title, body, path, source, source_ref, version, updated_by, created_at, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULL)
+           RETURNING *`,
+        )
+        .bind(
+          input.id,
+          userId,
+          title,
+          input.body,
+          input.path ?? null,
+          input.source ?? null,
+          input.sourceRef ?? null,
+          input.actor,
+          createdAt,
+          updatedAt,
+        )
+        .first<NoteRow>();
+
+      if (inserted) {
+        return { ok: true, note: rowToNote(inserted) };
+      }
+
+      const conflict = await this.getNoteAny(userId, input.id);
+      if (!conflict) {
+        throw new Error("Note ID conflict with inaccessible row");
+      }
+      return { ok: false, conflict };
+    }
+
+    const hasPath = input.path !== undefined ? 1 : 0;
+    const hasSource = input.source !== undefined ? 1 : 0;
+    const hasSourceRef = input.sourceRef !== undefined ? 1 : 0;
+    const hasCreatedAt = input.createdAt !== undefined ? 1 : 0;
+
+    const updated = await this.db
+      .prepare(
+        `UPDATE notes
+         SET title = ?,
+             body = ?,
+             path = CASE WHEN ? = 1 THEN ? ELSE path END,
+             source = CASE WHEN ? = 1 THEN ? ELSE source END,
+             source_ref = CASE WHEN ? = 1 THEN ? ELSE source_ref END,
+             created_at = CASE WHEN ? = 1 THEN ? ELSE created_at END,
+             version = version + 1,
+             updated_by = ?,
+             updated_at = ?
+         WHERE id = ? AND user_id = ? AND version = ? AND deleted_at IS NULL
+         RETURNING *`,
+      )
+      .bind(
+        title,
+        input.body,
+        hasPath,
+        input.path ?? null,
+        hasSource,
+        input.source ?? null,
+        hasSourceRef,
+        input.sourceRef ?? null,
+        hasCreatedAt,
+        input.createdAt ?? createdAt,
+        input.actor,
+        updatedAt,
+        input.id,
+        userId,
+        input.baseVersion,
+      )
+      .first<NoteRow>();
+
+    if (updated) {
+      return { ok: true, note: rowToNote(updated) };
+    }
+
+    const conflict = await this.getNoteAny(userId, input.id);
+    if (!conflict) {
+      return {
+        ok: false,
+        conflict: {
+          id: input.id,
+          userId,
+          title: "Untitled",
+          body: "",
+          path: null,
+          source: null,
+          sourceRef: null,
+          version: 0,
+          updatedBy: "owner",
+          createdAt: input.now,
+          updatedAt: input.now,
+          deletedAt: null,
+        },
+      };
+    }
+    return { ok: false, conflict };
+  }
+
+  async deleteNote(userId: string, id: string, now: number): Promise<boolean> {
+    const res = await this.db
+      .prepare(
+        "UPDATE notes SET deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+      )
+      .bind(now, id, userId)
+      .run();
+    return res.meta.changes > 0;
+  }
+
+  async findBySourceRef(userId: string, source: string, sourceRef: string): Promise<Note | null> {
+    const row = await this.db
+      .prepare(
+        "SELECT * FROM notes WHERE user_id = ? AND source = ? AND source_ref = ? AND deleted_at IS NULL LIMIT 1",
+      )
+      .bind(userId, source, sourceRef)
+      .first<NoteRow>();
+    return row ? rowToNote(row) : null;
+  }
+
+  async allNotes(
+    userId: string,
+    cursor: string | null,
+    limit: number,
+  ): Promise<{ notes: Note[]; nextCursor: string | null }> {
+    const pageLimit = Math.max(1, limit);
+    const decoded = cursor ? decodeListCursor(cursor) : null;
+    const stmt = decoded
+      ? this.db
+          .prepare(
+            `SELECT * FROM notes
+             WHERE user_id = ? AND deleted_at IS NULL
+               AND (updated_at < ? OR (updated_at = ? AND id < ?))
+             ORDER BY updated_at DESC, id DESC
+             LIMIT ?`,
+          )
+          .bind(userId, decoded.updatedAt, decoded.updatedAt, decoded.id, pageLimit + 1)
+      : this.db
+          .prepare(
+            `SELECT * FROM notes
+             WHERE user_id = ? AND deleted_at IS NULL
+             ORDER BY updated_at DESC, id DESC
+             LIMIT ?`,
+          )
+          .bind(userId, pageLimit + 1);
+
+    const { results } = await stmt.all<NoteRow>();
+    const hasMore = results.length > pageLimit;
+    const page = hasMore ? results.slice(0, pageLimit) : results;
+    const last = page[page.length - 1];
+    return {
+      notes: page.map(rowToNote),
+      nextCursor: hasMore && last ? encodeListCursor(last.updated_at, last.id) : null,
+    };
+  }
+}

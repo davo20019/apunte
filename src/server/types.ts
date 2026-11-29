@@ -1,3 +1,5 @@
+import type { NoteStore } from "./store/note-store.js";
+
 export interface Note {
   id: string;
   userId: string;
@@ -63,7 +65,7 @@ export interface Passkey {
 }
 
 export interface Deps {
-  notes: unknown;
+  notes: NoteStore;
   files: unknown;
   setupCode: string | null;
   now: () => number;
