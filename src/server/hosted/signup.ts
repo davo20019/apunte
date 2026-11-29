@@ -72,6 +72,10 @@ export function signupRoutes(deps: Deps): Hono<{ Variables: { principal: Princip
     if (!(await allow(accounts, `checkout:${hosted.clientIp(c.req.raw)}`, 5, 3600, now))) {
       return c.json({ error: "rate_limited" }, 429);
     }
+    // Per address as well, hashed so the counter does not keep the address.
+    if (!(await allow(accounts, `checkout:email:${await hashSecret(email)}`, 5, 3600, now))) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
     // Lapsed accounts count too: they renew, they do not sign up again.
     if (await accounts.findUserByEmail(email)) return c.json({ error: "account_exists" }, 409);
     const checkout = await billing.createCheckout({

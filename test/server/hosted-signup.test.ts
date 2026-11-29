@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyEvent } from "../../src/server/hosted/billing-routes.js";
 import { hashSecret, newSecret } from "../../src/server/hosted/links.js";
@@ -225,6 +226,28 @@ describe("sign-up", () => {
     await w.checkout("other@test.dev", "8.8.8.8");
     w.clock.now += 60 * 60 * 1000;
     await w.checkout("later@test.dev", "9.9.9.9");
+  });
+
+  it("allows five checkouts an hour per email, counted under a hash of it", async () => {
+    for (let i = 0; i < 5; i++)
+      await w.checkout(i % 2 ? "Same@Test.dev " : "same@test.dev", `4.4.4.${i}`);
+    const sixth = await w.post(
+      "/api/hosted/checkout",
+      { email: "same@test.dev" },
+      { ip: "4.4.4.9" },
+    );
+    expect(sixth.status).toBe(429);
+    expect(await sixth.json()).toEqual({ error: "rate_limited" });
+    expect(w.billing.checkouts.size).toBe(5);
+    // Another email from that same address goes through, and the hour passes.
+    await w.checkout("else@test.dev", "4.4.4.9");
+    w.clock.now += 60 * 60 * 1000;
+    await w.checkout("same@test.dev", "4.4.4.9");
+
+    const { results } = await env.DB.prepare("SELECT key FROM rate_limits").all<{ key: string }>();
+    const keys = results.map((r) => r.key);
+    expect(keys).toContain(`checkout:email:${await hashSecret("same@test.dev")}`);
+    expect(JSON.stringify(keys)).not.toMatch(/@/);
   });
 
   it("a lapsed account's email also gets account_exists", async () => {

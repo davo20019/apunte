@@ -137,7 +137,7 @@ npm run e2e
 
 Hosted mode turns one Apunte install into a small paid service: visitors pay for a yearly subscription, create a passkey and get their own account, fully separate from every other. It adds sign-up, billing, recovery by email, per-account limits and account deletion. It is the same code with one switch turned on.
 
-**If you host Apunte for yourself, ignore this section.** With `HOSTED` unset, none of this code is loaded and nothing here needs setting up.
+**If you host Apunte for yourself, ignore this section.** With `HOSTED` unset, hosted mode stays off, none of its routes are mounted, and nothing here needs setting up.
 
 Hosted mode needs a payment provider (Stripe) and an email service (Cloudflare Email Sending). The design is in [ARCHITECTURE.md](ARCHITECTURE.md).
 

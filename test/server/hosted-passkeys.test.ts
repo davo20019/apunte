@@ -135,6 +135,36 @@ describe("hosted passkeys", () => {
     expect((await deps.notes.getPasskey("a2V5"))?.counter).toBe(7);
   });
 
+  it("rate limits verification per account across IPs, and not other accounts", async () => {
+    const user = await addUser(deps);
+    const other = await addUser(deps);
+    await addKey(user.userId);
+    await addKey(other.userId, "b3RoZXI");
+    authentication.mockResolvedValue(null);
+    const attempt = async (ip: string, id = "a2V5") => {
+      const login = (await (await request("/login/options", {})).json()) as {
+        challengeId: string;
+      };
+      return app.request(`${origin}/api/auth/login/verify`, {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json", "X-Test-Ip": ip },
+        body: JSON.stringify({ challengeId: login.challengeId, response: { id } }),
+      });
+    };
+    for (let i = 0; i < 10; i++) expect((await attempt(`3.3.3.${i}`)).status).toBe(401);
+    authentication.mockResolvedValue({ newCounter: 7 });
+    // The eleventh is refused before the passkey is even checked, right or wrong.
+    const limited = await attempt("3.3.3.99");
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: "rate_limited" });
+    expect(sessionCookie(limited)).toBe("");
+    expect(authentication).toHaveBeenCalledTimes(10);
+
+    expect((await attempt("3.3.3.99", "b3RoZXI")).status).toBe(200);
+    base.clock.now += 60_000;
+    expect((await attempt("3.3.3.99")).status).toBe(200);
+  });
+
   it("rate limits verification per IP and resets in the next window", async () => {
     for (let i = 0; i < 10; i++) expect((await request("/login/verify", {})).status).toBe(400);
     const limited = await request("/login/verify", {});

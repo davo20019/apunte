@@ -475,6 +475,13 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     const id = response && typeof response === "object" && "id" in response ? response.id : null;
     const passkey = typeof id === "string" ? await deps.notes.getPasskey(id) : null;
     if (!passkey) return c.json({ error: "unauthorized" }, 401);
+    // Per account too, so attempts spread over many addresses still run out.
+    if (
+      deps.hosted &&
+      !(await allow(deps.hosted.accounts, `login:user:${passkey.userId}`, 10, 60, deps.now()))
+    ) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
     const url = new URL(c.req.url);
     const verified = await verifier.verifyAuthentication({
       response,

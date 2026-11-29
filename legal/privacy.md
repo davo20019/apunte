@@ -12,7 +12,7 @@ This page says what the hosted version of Apunte, run by [OPERATOR], stores abou
 - **Agent tokens, as hashes.** A token is shown to you once. Only a hash is kept, so nobody can read the token back.
 - **Sessions, as hashes.** They keep you signed in.
 - **Billing references.** The payment provider's customer id and subscription id, and the date your plan is paid until.
-- **Short-lived security records.** Hashes of one-time links, and counters used to limit repeated sign-in, recovery and checkout attempts. The counters include the IP address the attempt came from and are deleted within days.
+- **Short-lived security records.** Hashes of one-time links, and counters used to limit repeated sign-in, recovery and checkout attempts. The counters hold the IP address the attempt came from, and a hash of the email address or a reference to the account it was aimed at, never the address itself. They are deleted within days.
 
 There are no ads, no analytics and no trackers.
 

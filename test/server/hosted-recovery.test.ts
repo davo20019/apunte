@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   deleteWarningEmail,
@@ -137,6 +138,18 @@ describe("recover", () => {
     w.clock.now += 60 * 60 * 1000;
     await recover("ann@test.dev");
     expect(w.mailer.sent).toHaveLength(4);
+  });
+
+  it("the per-email counter keeps a hash, never the address", async () => {
+    await w.paidUser("ann");
+    for (let i = 0; i < 4; i++) await recover(" Ann@Test.dev ", `7.7.7.${i}`);
+    // Four different addresses asked: the limit that held the fourth back is the email's.
+    expect(w.mailer.sent).toHaveLength(3);
+    const { results } = await env.DB.prepare("SELECT key FROM rate_limits").all<{ key: string }>();
+    const keys = results.map((r) => r.key);
+    expect(keys).toContain(`recover:email:${await hashSecret("ann@test.dev")}`);
+    for (const key of keys) expect(key.toLowerCase()).not.toContain("ann@test.dev");
+    expect(JSON.stringify(keys)).not.toMatch(/@/);
   });
 
   it("a mailer that throws still answers 200", async () => {

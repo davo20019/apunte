@@ -56,7 +56,10 @@ export function recoveryRoutes(deps: Deps): Hono<{ Variables: { principal: Princ
       now,
     );
     if (!ipAllowed || !email) return ok;
-    if (!(await allow(accounts, `recover:email:${email}`, 3, 3600, now))) return ok;
+    // Keyed by a hash: the counter outlives the request, and must not keep the address.
+    if (!(await allow(accounts, `recover:email:${await hashSecret(email)}`, 3, 3600, now))) {
+      return ok;
+    }
 
     try {
       const user = await accounts.findUserByEmail(email);

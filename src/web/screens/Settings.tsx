@@ -462,7 +462,8 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
             Delete account
           </h1>
           <p class="dialog-body">
-            Delete your account and all notes? This cannot be undone and there is no refund.
+            Delete your account and all notes? Your subscription is cancelled at once, with no
+            refund, and this cannot be undone.
           </p>
           <form method="dialog" class="dialog-actions">
             <button type="submit" value="cancel" class="btn" autofocus>
