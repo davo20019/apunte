@@ -272,7 +272,7 @@ export function List({
 
       {notes.length === 0 ? (
         <div class="list-empty">
-          {loading ? "Loading…" : query.trim() ? "No matching apuntes." : "No apuntes yet."}
+          {loading ? "Loading…" : query.trim() ? "No matching notes." : "No notes yet."}
         </div>
       ) : (
         <ul ref={listRef} class="note-list" onKeyDown={handleListKeyDown}>
