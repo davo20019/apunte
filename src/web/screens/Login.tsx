@@ -96,7 +96,11 @@ export function Login({ mode, initialCode, hasOwner, hosted, priceLabel, onSigne
       } else if (err instanceof ApiError && err.status === 403) {
         setError("Invalid setup code.");
       } else {
-        setError(err instanceof Error ? err.message : "Could not register passkey.");
+        setError(
+          err instanceof Error && err.name === "NotAllowedError"
+            ? "The passkey wasn't created. Try again."
+            : "Could not create the passkey. Try again.",
+        );
       }
     } finally {
       setBusy(false);
@@ -120,7 +124,11 @@ export function Login({ mode, initialCode, hasOwner, hosted, priceLabel, onSigne
       } else if (err instanceof ApiError && err.status === 401) {
         setError("Passkey was not recognized.");
       } else {
-        setError(err instanceof Error ? err.message : "Sign-in cancelled or failed.");
+        setError(
+          err instanceof Error && err.name === "NotAllowedError"
+            ? "No passkey was used. If you don't have an account here yet, make one first."
+            : "Sign-in didn't work. Try again.",
+        );
       }
     } finally {
       setBusy(false);
