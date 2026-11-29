@@ -1,9 +1,11 @@
 export interface Email {
   subject: string;
   text: string;
+  html: string;
 }
 
-// Plain text only: no HTML, no tracking.
+// Each email is written once, as paragraphs and at most one button, and sent
+// as both plain text and simple HTML. No images, no tracking, no remote content.
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
   month: "long",
@@ -17,11 +19,85 @@ export function longDate(ts: number): string {
   return dateFormat.format(new Date(ts));
 }
 
+interface Content {
+  subject: string;
+  heading: string;
+  intro: string[];
+  button?: { label: string; url: string };
+  after?: string[];
+}
+
+const FOOTER =
+  "Apunte: your notes, anywhere. You get this email because you have an Apunte account.";
+
+function escape(s: string): string {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function render(c: Content): Email {
+  const text = [
+    c.heading,
+    ...c.intro,
+    ...(c.button ? [`${c.button.label}: ${c.button.url}`] : []),
+    ...(c.after ?? []),
+    "—",
+    FOOTER,
+  ].join("\n\n");
+
+  const p = (s: string) =>
+    `<p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#1d1d1f">${escape(s)}</p>`;
+  const small = (s: string) =>
+    `<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#6e6e73">${escape(s)}</p>`;
+  const button = c.button
+    ? `<p style="margin:24px 0">` +
+      `<a href="${escape(c.button.url)}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#1d1d1f;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none">${escape(c.button.label)}</a></p>` +
+      small(`Or open this link: ${c.button.url}`)
+    : "";
+  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#f5f5f7">
+<div style="max-width:520px;margin:0 auto;padding:32px 24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+<div style="background:#ffffff;border-radius:14px;padding:28px 24px">
+<p style="margin:0 0 20px;font-size:13px;font-weight:600;letter-spacing:.02em;color:#6e6e73">Apunte</p>
+<h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;color:#1d1d1f">${escape(c.heading)}</h1>
+${c.intro.map(p).join("\n")}
+${button}
+${(c.after ?? []).map(small).join("\n")}
+</div>
+<p style="margin:16px 4px 0;font-size:12px;line-height:1.5;color:#86868b">${escape(FOOTER)}</p>
+</div></body></html>`;
+
+  return { subject: c.subject, text, html };
+}
+
 export function finishEmail(url: string): Email {
-  return {
+  return render({
     subject: "Finish setting up Apunte",
-    text: `You paid for Apunte but have not created your passkey yet.\n\nFinish here: ${url}\n\nThe link works once and lasts 7 days.`,
-  };
+    heading: "You're one step away",
+    intro: [
+      "Thanks for paying for Apunte. Your account is ready, but it doesn't have a passkey yet, so you can't sign in.",
+      "A passkey lets you sign in with your fingerprint, face or screen lock. No password to remember.",
+    ],
+    button: { label: "Create your passkey", url },
+    after: ["This link works once and expires in 7 days."],
+  });
+}
+
+export function recoverEmail(url: string): Email {
+  return render({
+    subject: "Get back into Apunte",
+    heading: "Create a new passkey",
+    intro: [
+      "We got a request to get back into your Apunte account. Use the button below to make a new passkey on this device.",
+    ],
+    button: { label: "Create a new passkey", url },
+    after: [
+      "This link works once and expires in 15 minutes. For your safety, every device signed in to your account will be signed out. Your notes are not touched.",
+      "If you didn't ask for this, ignore this email. Nothing changes.",
+    ],
+  });
 }
 
 // renewsOn reads like "November 29, 2027"; null for an account without a renewal date.
@@ -30,40 +106,45 @@ export function welcomeEmail(a: {
   priceLabel: string;
   renewsOn: string | null;
 }): Email {
-  const renews = a.renewsOn
-    ? `Your plan (${a.priceLabel}) renews on ${a.renewsOn}. You get a reminder before it does.`
-    : `Your plan is ${a.priceLabel}.`;
-  return {
+  return render({
     subject: "Welcome to Apunte",
-    text: [
-      "Your Apunte account is ready.",
-      `Sign in: ${a.appUrl}`,
-      renews,
-      "Card, invoices and cancelling are under Settings, Manage billing.",
-      "On another device, sign in with the passkey you just made: Chrome with the same Google account has it, and elsewhere you can scan a QR code with your phone. Then add a passkey for that device in Settings.",
-      "If you lose your passkeys, use Lost your passkey? on the sign-in screen.",
-    ].join("\n\n"),
-  };
-}
-
-export function recoverEmail(url: string): Email {
-  return {
-    subject: "Get back into Apunte",
-    text: `Use this link to create a new passkey: ${url}\n\nIt works once and lasts 15 minutes. If you did not ask for it, ignore this email.`,
-  };
+    heading: "Welcome to Apunte",
+    intro: [
+      "Your account is ready. Thanks for supporting a small, independent notes app.",
+      a.renewsOn
+        ? `Your plan (${a.priceLabel}) renews on ${a.renewsOn}. You'll get a reminder before then.`
+        : `Your plan is ${a.priceLabel}.`,
+    ],
+    button: { label: "Open Apunte", url: a.appUrl },
+    after: [
+      "On another device: sign in with the passkey you just made. Chrome signed in to the same Google account already has it; anywhere else, choose to use a phone and scan the QR code. Then add a passkey for that device in Settings.",
+      "To change your card, see invoices or cancel, go to Settings, then Manage billing.",
+      'Lost your passkeys? Use "Lost your passkey?" on the sign-in screen.',
+    ],
+  });
 }
 
 // deleteOn reads like "March 3, 2027".
 export function lapsedEmail(a: { renewUrl: string; deleteOn: string }): Email {
-  return {
+  return render({
     subject: "Your Apunte plan ended",
-    text: `Your plan ended. You can still read and export your notes, but not write.\n\nRenew: ${a.renewUrl}\n\nIf you do not renew, your account and notes will be deleted on ${a.deleteOn}.`,
-  };
+    heading: "Your plan ended",
+    intro: [
+      "Your Apunte plan has ended. You can still sign in, read and export your notes, but you can't write new ones.",
+      `If you don't renew, your account and notes will be deleted on ${a.deleteOn}.`,
+    ],
+    button: { label: "Renew", url: a.renewUrl },
+  });
 }
 
 export function deleteWarningEmail(a: { renewUrl: string; deleteOn: string }): Email {
-  return {
+  return render({
     subject: "Your Apunte notes will be deleted in 7 days",
-    text: `Your plan ended and your account will be deleted on ${a.deleteOn}.\n\nRenew to keep it: ${a.renewUrl}\n\nOr sign in and export your notes first.`,
-  };
+    heading: "Your notes will be deleted in 7 days",
+    intro: [
+      `Your plan ended and your account will be deleted on ${a.deleteOn}.`,
+      "Renew to keep it, or sign in and export your notes first.",
+    ],
+    button: { label: "Renew", url: a.renewUrl },
+  });
 }

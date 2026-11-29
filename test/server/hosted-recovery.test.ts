@@ -5,6 +5,7 @@ import {
   finishEmail,
   lapsedEmail,
   recoverEmail,
+  welcomeEmail,
 } from "../../src/server/hosted/emails.js";
 import { hashSecret } from "../../src/server/hosted/links.js";
 import { sendFinish } from "../../src/server/hosted/recovery.js";
@@ -32,34 +33,56 @@ function tokenIn(text: string): string {
 }
 
 describe("email copy", () => {
-  it("finish", () => {
-    expect(finishEmail("https://x.test/f")).toEqual({
-      subject: "Finish setting up Apunte",
-      text: "You paid for Apunte but have not created your passkey yet.\n\nFinish here: https://x.test/f\n\nThe link works once and lasts 7 days.",
-    });
-  });
+  const cases = [
+    [
+      "finish",
+      finishEmail("https://x.test/f?token=a&b"),
+      "Finish setting up Apunte",
+      "https://x.test/f?token=a&b",
+      "7 days",
+    ],
+    [
+      "recover",
+      recoverEmail("https://x.test/r?token=a&b"),
+      "Get back into Apunte",
+      "https://x.test/r?token=a&b",
+      "15 minutes",
+    ],
+    [
+      "lapsed",
+      lapsedEmail({ renewUrl: "https://x.test/s?a&b", deleteOn: "March 3, 2027" }),
+      "Your Apunte plan ended",
+      "https://x.test/s?a&b",
+      "March 3, 2027",
+    ],
+    [
+      "delete warning",
+      deleteWarningEmail({ renewUrl: "https://x.test/s?a&b", deleteOn: "March 3, 2027" }),
+      "Your Apunte notes will be deleted in 7 days",
+      "https://x.test/s?a&b",
+      "March 3, 2027",
+    ],
+  ] as const;
 
-  it("recover", () => {
-    expect(recoverEmail("https://x.test/r")).toEqual({
-      subject: "Get back into Apunte",
-      text: "Use this link to create a new passkey: https://x.test/r\n\nIt works once and lasts 15 minutes. If you did not ask for it, ignore this email.",
+  for (const [name, email, subject, url, detail] of cases) {
+    it(`${name}: same message as plain text and HTML, link escaped`, () => {
+      expect(email.subject).toBe(subject);
+      expect(email.text).toContain(url);
+      expect(email.text).toContain(detail);
+      expect(email.html).toContain(`href="${url.replaceAll("&", "&amp;")}"`);
+      expect(email.html).toContain(detail);
+      expect(email.html).not.toMatch(/<img|<script|https?:\/\/(?!x\.test)/);
     });
-  });
+  }
 
-  it("lapsed", () => {
-    expect(lapsedEmail({ renewUrl: "https://x.test/s", deleteOn: "March 3, 2027" })).toEqual({
-      subject: "Your Apunte plan ended",
-      text: "Your plan ended. You can still read and export your notes, but not write.\n\nRenew: https://x.test/s\n\nIf you do not renew, your account and notes will be deleted on March 3, 2027.",
+  it("escapes values in the HTML", () => {
+    const email = welcomeEmail({
+      appUrl: "https://x.test",
+      priceLabel: "<b>$12</b>",
+      renewsOn: null,
     });
-  });
-
-  it("delete warning", () => {
-    expect(deleteWarningEmail({ renewUrl: "https://x.test/s", deleteOn: "March 3, 2027" })).toEqual(
-      {
-        subject: "Your Apunte notes will be deleted in 7 days",
-        text: "Your plan ended and your account will be deleted on March 3, 2027.\n\nRenew to keep it: https://x.test/s\n\nOr sign in and export your notes first.",
-      },
-    );
+    expect(email.html).toContain("&lt;b&gt;$12&lt;/b&gt;");
+    expect(email.html).not.toContain("<b>");
   });
 });
 

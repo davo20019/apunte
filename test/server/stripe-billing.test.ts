@@ -595,7 +595,7 @@ describe("StripeBilling API calls", () => {
 
 describe("CfMailer", () => {
   it("sends messages through a Cloudflare email binding", async () => {
-    const sent: { from: string; to: string; subject: string; text: string }[] = [];
+    const sent: Parameters<CfEmailBinding["send"]>[0][] = [];
     const binding: CfEmailBinding = {
       send: async (message) => {
         sent.push(message);
@@ -606,10 +606,12 @@ describe("CfMailer", () => {
       to: "ada@example.com",
       subject: "Your receipt",
       text: "Thanks for subscribing.",
+      html: "<p>Thanks for subscribing.</p>",
     });
     expect(sent).toEqual([
       {
-        from: "hello@example.com",
+        from: { name: "Apunte", email: "hello@example.com" },
+        html: "<p>Thanks for subscribing.</p>",
         to: "ada@example.com",
         subject: "Your receipt",
         text: "Thanks for subscribing.",

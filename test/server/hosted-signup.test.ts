@@ -91,7 +91,8 @@ describe("sign-up", () => {
     const welcomes = w.mailer.sent.filter((m) => m.subject === "Welcome to Apunte");
     expect(welcomes).toHaveLength(1);
     expect(welcomes[0]?.to).toBe("new@test.dev");
-    expect(welcomes[0]?.text).toContain(`Sign in: ${ORIGIN}`);
+    expect(welcomes[0]?.text).toContain(`Open Apunte: ${ORIGIN}`);
+    expect(welcomes[0]?.html).toContain(`href="${ORIGIN}"`);
     expect(welcomes[0]?.text).toContain(`renews on ${longDate(w.deps.now() + YEAR)}`);
   });
 

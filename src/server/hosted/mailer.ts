@@ -2,6 +2,7 @@ export interface Mail {
   to: string;
   subject: string;
   text: string;
+  html?: string;
 }
 
 export interface Mailer {
@@ -13,6 +14,6 @@ export class MemoryMailer implements Mailer {
   sent: Mail[] = [];
 
   async send(m: Mail): Promise<void> {
-    this.sent.push({ to: m.to, subject: m.subject, text: m.text });
+    this.sent.push({ ...m });
   }
 }
