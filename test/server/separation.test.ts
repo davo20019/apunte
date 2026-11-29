@@ -356,13 +356,15 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
         expect(get.status).toBe(404);
       }
 
+      // Only a session may delete files, as with notes.
       const del = await clean(req(w, cred, "DELETE", `/api/files/${FILE_A}`));
-      expect(del.status).toBe(canWrite ? 204 : 403);
+      expect(del.status).toBe(isSession ? 204 : 403);
       // Once more, now that B has nothing under the key.
       const again = await clean(req(w, cred, "DELETE", `/api/files/${FILE_A}`));
-      expect(again.status).toBe(canWrite ? 204 : 403);
+      expect(again.status).toBe(isSession ? 204 : 403);
       await w.expectAUnchanged();
-      expect((await w.deps.notes.getUser(w.b.userId))?.bytesUsed).toBe(0);
+      const left = isSession || !canWrite ? 0 : mineBytes.byteLength;
+      expect((await w.deps.notes.getUser(w.b.userId))?.bytesUsed).toBe(left);
     });
 
     it("export: the zip holds none of A's notes", async () => {

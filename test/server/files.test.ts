@@ -287,13 +287,13 @@ describe("files storage and routes", () => {
 
     const missing = await app.request(`${ORIGIN}/api/files/doc.bin`, {
       method: "DELETE",
-      headers: { Authorization: `Bearer ${writeToken}` },
+      headers: { Cookie: cookie, Origin: ORIGIN },
     });
     expect(missing.status).toBe(204);
     expect(await used()).toBe(0);
   });
 
-  it("guards DELETE like PUT: auth, write scope, origin and key", async () => {
+  it("guards DELETE: session only, origin and key", async () => {
     const { app, deps, userId, cookie, readToken, writeToken } = await testApp();
     await app.request(`${ORIGIN}/api/files/keep.txt`, {
       method: "PUT",
@@ -307,7 +307,8 @@ describe("files storage and routes", () => {
     expect((await del({ Authorization: `Bearer ${readToken}` })).status).toBe(403);
     expect((await del({ Cookie: cookie })).status).toBe(403);
     expect((await del({ Cookie: cookie, Origin: "https://evil.example" })).status).toBe(403);
-    expect((await del({ Authorization: `Bearer ${writeToken}` }, "..%2Fx")).status).toBe(400);
+    expect((await del({ Authorization: `Bearer ${writeToken}` })).status).toBe(403);
+    expect((await del({ Cookie: cookie, Origin: ORIGIN }, "..%2Fx")).status).toBe(400);
 
     expect(await deps.files.get(userId, "keep.txt")).not.toBeNull();
     expect((await deps.notes.getUser(userId))?.bytesUsed).toBe(4);

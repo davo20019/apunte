@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { FILE_CAP_BYTES, requireWritable } from "../account.js";
-import { requireAuth, requireWrite } from "../auth/principal.js";
+import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
 import type { Deps, Principal } from "../types.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -112,16 +112,23 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     return c.body(null, 204);
   });
 
-  app.delete("/api/files/*", requireAuth(deps), requireWritable(deps), requireWrite, async (c) => {
-    const key = extractRawKey(c.req.url, "/api/files/");
-    if (!key || !isValidFileKey(key)) {
-      return c.json({ error: "invalid_key" }, 400);
-    }
-    const { userId } = c.get("principal");
-    const freed = await deps.files.delete(userId, key);
-    if (freed > 0) await deps.notes.addBytes(userId, -freed);
-    return c.body(null, 204);
-  });
+  // Agents may add files but, as with notes, only the person can delete them.
+  app.delete(
+    "/api/files/*",
+    requireAuth(deps),
+    requireWritable(deps),
+    requireSession,
+    async (c) => {
+      const key = extractRawKey(c.req.url, "/api/files/");
+      if (!key || !isValidFileKey(key)) {
+        return c.json({ error: "invalid_key" }, 400);
+      }
+      const { userId } = c.get("principal");
+      const freed = await deps.files.delete(userId, key);
+      if (freed > 0) await deps.notes.addBytes(userId, -freed);
+      return c.body(null, 204);
+    },
+  );
 
   app.get("/files/*", requireAuth(deps), async (c) => {
     const key = extractRawKey(c.req.url, "/files/");

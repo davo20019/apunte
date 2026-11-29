@@ -129,7 +129,7 @@ A token works on two doors with the same rules:
 - the JSON API, as a bearer token;
 - an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp`, with tools to search, read, create, update and append to notes.
 
-Tokens cannot delete notes, create other tokens or touch login. Every note records who changed it last, and the app marks notes last changed by an agent. Agent saves go through the same version check as yours.
+Tokens cannot delete notes or files, create other tokens or touch login. Every note records who changed it last, and the app marks notes last changed by an agent. Agent saves go through the same version check as yours.
 
 ### Import and export
 
