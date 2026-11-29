@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { isValidFileKey } from "../../src/server/routes/files.js";
 import { testApp } from "./helpers.js";
@@ -164,7 +165,7 @@ describe("files storage and routes", () => {
   });
 
   it("lists keys with cursor pagination (3 keys with limit 2)", async () => {
-    const { app, deps, writeToken } = await testApp();
+    const { app, deps, userId, writeToken } = await testApp();
     for (const k of ["k1.txt", "k2.txt", "k3.txt"]) {
       const r = await app.request(`${ORIGIN}/api/files/${k}`, {
         method: "PUT",
@@ -174,11 +175,11 @@ describe("files storage and routes", () => {
       expect(r.status).toBe(204);
     }
 
-    const p1 = await deps.files.list(null, 2);
+    const p1 = await deps.files.list(userId, null, 2);
     expect(p1.keys).toHaveLength(2);
     expect(p1.nextCursor).not.toBeNull();
 
-    const p2 = await deps.files.list(p1.nextCursor, 2);
+    const p2 = await deps.files.list(userId, p1.nextCursor, 2);
     expect(p2.keys).toHaveLength(1);
     expect(p2.nextCursor).toBeNull();
     expect([...p1.keys, ...p2.keys].sort()).toEqual(["k1.txt", "k2.txt", "k3.txt"]);
@@ -191,5 +192,157 @@ describe("files storage and routes", () => {
     const body1 = (await httpList.json()) as { keys: string[]; nextCursor: string | null };
     expect(body1.keys).toHaveLength(2);
     expect(body1.nextCursor).not.toBeNull();
+  });
+
+  it("stores objects under u/<userId>/ and lists bare keys", async () => {
+    const { app, deps, userId, writeToken } = await testApp();
+    const put = await app.request(`${ORIGIN}/api/files/notion/abc/pic.png`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "image/png" },
+      body: new Uint8Array([1, 2, 3]),
+    });
+    expect(put.status).toBe(204);
+
+    const raw = await env.FILES.list();
+    expect(raw.objects.map((o) => o.key)).toEqual([`u/${userId}/notion/abc/pic.png`]);
+
+    expect((await deps.files.list(userId, null, 10)).keys).toEqual(["notion/abc/pic.png"]);
+    const viaHttp = await app.request(`${ORIGIN}/api/files`, {
+      headers: { Authorization: `Bearer ${writeToken}` },
+    });
+    expect(await viaHttp.json()).toEqual({ keys: ["notion/abc/pic.png"], nextCursor: null });
+    expect((await deps.files.list("someone-else", null, 10)).keys).toEqual([]);
+    expect(await deps.files.get("someone-else", "notion/abc/pic.png")).toBeNull();
+  });
+
+  it("put and delete report sizes", async () => {
+    const { deps, userId } = await testApp();
+    expect(await deps.files.put(userId, "a.bin", new ArrayBuffer(7), "x/y")).toEqual({
+      size: 7,
+      previousSize: 0,
+    });
+    expect(await deps.files.put(userId, "a.bin", new ArrayBuffer(3), "x/y")).toEqual({
+      size: 3,
+      previousSize: 7,
+    });
+    expect(await deps.files.delete("someone-else", "a.bin")).toBe(0);
+    expect(await deps.files.delete(userId, "a.bin")).toBe(3);
+    expect(await deps.files.delete(userId, "a.bin")).toBe(0);
+    expect(await deps.files.get(userId, "a.bin")).toBeNull();
+  });
+
+  it("counts storage: overwrite does not double count and delete gives bytes back (Review Focus 5)", async () => {
+    const { app, deps, userId, cookie, writeToken } = await testApp();
+    const used = async () => (await deps.notes.getUser(userId))?.bytesUsed;
+    const put = (bytes: number) =>
+      app.request(`${ORIGIN}/api/files/doc.bin`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "application/pdf" },
+        body: new Uint8Array(bytes),
+      });
+
+    expect((await put(100)).status).toBe(204);
+    expect(await used()).toBe(100);
+
+    expect((await put(40)).status).toBe(204);
+    expect(await used()).toBe(40);
+
+    // A rejected upload changes nothing.
+    const rejected = await app.request(`${ORIGIN}/api/files/huge.bin`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${writeToken}`,
+        "Content-Length": String(25 * 1024 * 1024 + 1),
+      },
+      body: new Uint8Array([1]),
+    });
+    expect(rejected.status).toBe(413);
+    const streamed = await app.request(`${ORIGIN}/api/files/doc.bin`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${writeToken}` },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          const chunk = new Uint8Array(1024 * 1024);
+          for (let i = 0; i < 25; i++) controller.enqueue(chunk);
+          controller.enqueue(new Uint8Array([1]));
+          controller.close();
+        },
+      }),
+      // @ts-expect-error duplex is needed for streaming body in fetch Request
+      duplex: "half",
+    });
+    expect(streamed.status).toBe(413);
+    expect(await used()).toBe(40);
+
+    const del = await app.request(`${ORIGIN}/api/files/doc.bin`, {
+      method: "DELETE",
+      headers: { Cookie: cookie, Origin: ORIGIN },
+    });
+    expect(del.status).toBe(204);
+    expect(await used()).toBe(0);
+    const gone = await app.request(`${ORIGIN}/files/doc.bin`, { headers: { Cookie: cookie } });
+    expect(gone.status).toBe(404);
+
+    const missing = await app.request(`${ORIGIN}/api/files/doc.bin`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${writeToken}` },
+    });
+    expect(missing.status).toBe(204);
+    expect(await used()).toBe(0);
+  });
+
+  it("guards DELETE like PUT: auth, write scope, origin and key", async () => {
+    const { app, deps, userId, cookie, readToken, writeToken } = await testApp();
+    await app.request(`${ORIGIN}/api/files/keep.txt`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "text/plain" },
+      body: "keep",
+    });
+    const del = (headers: Record<string, string>, key = "keep.txt") =>
+      app.request(`${ORIGIN}/api/files/${key}`, { method: "DELETE", headers });
+
+    expect((await del({})).status).toBe(401);
+    expect((await del({ Authorization: `Bearer ${readToken}` })).status).toBe(403);
+    expect((await del({ Cookie: cookie })).status).toBe(403);
+    expect((await del({ Cookie: cookie, Origin: "https://evil.example" })).status).toBe(403);
+    expect((await del({ Authorization: `Bearer ${writeToken}` }, "..%2Fx")).status).toBe(400);
+
+    expect(await deps.files.get(userId, "keep.txt")).not.toBeNull();
+    expect((await deps.notes.getUser(userId))?.bytesUsed).toBe(4);
+  });
+
+  it("deleteAll removes 1,200 objects for the user and none of another user's", async () => {
+    const { deps, userId } = await testApp();
+    const body = new ArrayBuffer(1);
+    for (let start = 0; start < 1200; start += 100) {
+      await Promise.all(
+        Array.from({ length: 100 }, (_, i) =>
+          deps.files.put(userId, `bulk/f${start + i}.bin`, body, "application/octet-stream"),
+        ),
+      );
+    }
+    await deps.files.put("other-user", "bulk/f0.bin", body, "application/octet-stream");
+    await deps.files.put("other-user", "mine.txt", body, "text/plain");
+    // A user id that merely starts with the same characters is a different user.
+    await deps.files.put(`${userId}x`, "near.txt", body, "text/plain");
+
+    let count = 0;
+    let cursor: string | null = null;
+    do {
+      const page = await deps.files.list(userId, cursor, 1000);
+      count += page.keys.length;
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(count).toBe(1200);
+
+    await deps.files.deleteAll(userId);
+
+    expect((await deps.files.list(userId, null, 1000)).keys).toEqual([]);
+    expect((await env.FILES.list({ prefix: `u/${userId}/` })).objects).toHaveLength(0);
+    expect((await deps.files.list("other-user", null, 1000)).keys.sort()).toEqual([
+      "bulk/f0.bin",
+      "mine.txt",
+    ]);
+    expect((await deps.files.list(`${userId}x`, null, 1000)).keys).toEqual(["near.txt"]);
   });
 });

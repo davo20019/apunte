@@ -63,7 +63,7 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     const cursor = c.req.query("cursor") || null;
     const rawLimit = Number(c.req.query("limit"));
     const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 1000) : 1000;
-    const result = await deps.files.list(cursor, limit);
+    const result = await deps.files.list(c.get("principal").userId, cursor, limit);
     return c.json(result);
   });
 
@@ -96,7 +96,20 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       payload = buf;
     }
 
-    await deps.files.put(key, payload, contentType);
+    const { userId } = c.get("principal");
+    const { size, previousSize } = await deps.files.put(userId, key, payload, contentType);
+    await deps.notes.addBytes(userId, size - previousSize);
+    return c.body(null, 204);
+  });
+
+  app.delete("/api/files/*", requireAuth(deps), requireWrite, async (c) => {
+    const key = extractRawKey(c.req.url, "/api/files/");
+    if (!key || !isValidFileKey(key)) {
+      return c.json({ error: "invalid_key" }, 400);
+    }
+    const { userId } = c.get("principal");
+    const freed = await deps.files.delete(userId, key);
+    if (freed > 0) await deps.notes.addBytes(userId, -freed);
     return c.body(null, 204);
   });
 
@@ -105,7 +118,7 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     if (!key || !isValidFileKey(key)) {
       return c.json({ error: "invalid_key" }, 400);
     }
-    const file = await deps.files.get(key);
+    const file = await deps.files.get(c.get("principal").userId, key);
     if (!file) {
       return c.json({ error: "not_found" }, 404);
     }
