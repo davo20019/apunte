@@ -146,4 +146,28 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect
     .poll(async () => (await (await page.request.get(noteUrl)).json()).body, { timeout: 5000 })
     .toBe(ticked);
+
+  // 13. The formatting bar and list typing: Checklist, then two items with Enter.
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto("/new");
+  await editor.click();
+  const checklist = page.getByRole("button", { name: "Checklist" });
+  await expect(checklist).toBeVisible();
+  const bar = await page.getByRole("toolbar", { name: "Formatting" }).boundingBox();
+  const area = await editor.boundingBox();
+  expect(bar && area && bar.y >= area.y + area.height - 1).toBe(true);
+  await checklist.click();
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("milk");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("eggs");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("done");
+  const listNote = `/api/notes/${page.url().split("/n/")[1]}`;
+  await expect
+    .poll(async () => (await (await page.request.get(listNote)).json()).body, { timeout: 5000 })
+    .toBe("- [ ] milk\n- [ ] eggs\ndone");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor).not.toHaveValue("- [ ] milk\n- [ ] eggs\ndone");
 });

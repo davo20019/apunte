@@ -3,7 +3,30 @@ import type { Note } from "../../server/types.js";
 import { ApiError, api, errorText } from "../api.js";
 import { dropCachedNote, getCachedNote, setCachedNote } from "../cache.js";
 import { clearDraft, loadDraft } from "../drafts.js";
-import { IconBack, IconEdit, IconEye, IconMore, IconSparkle, IconTrash } from "../icons.js";
+import {
+  applyToTextarea,
+  continueList,
+  type Edit,
+  insertLink,
+  linkOnPaste,
+  toggleBold,
+  toggleBullets,
+  toggleChecklist,
+  toggleHeading,
+} from "../format.js";
+import {
+  IconBack,
+  IconBold,
+  IconChecklist,
+  IconEdit,
+  IconEye,
+  IconHeading,
+  IconLink,
+  IconList,
+  IconMore,
+  IconSparkle,
+  IconTrash,
+} from "../icons.js";
 import { renderSafeMarkdown } from "../markdown.js";
 import { navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
@@ -19,6 +42,16 @@ interface EditorProps {
   readOnly?: boolean;
   onPlanEnded?: () => void;
 }
+
+type Format = (value: string, start: number, end: number) => Edit;
+
+const FORMATS: { label: string; run: Format; Icon: typeof IconBold }[] = [
+  { label: "Heading", run: toggleHeading, Icon: IconHeading },
+  { label: "Bullet list", run: toggleBullets, Icon: IconList },
+  { label: "Checklist", run: toggleChecklist, Icon: IconChecklist },
+  { label: "Bold", run: toggleBold, Icon: IconBold },
+  { label: "Link", run: insertLink, Icon: IconLink },
+];
 
 function previewTitle(body: string): string {
   for (const line of body.split(/\r?\n/)) {
@@ -55,6 +88,9 @@ export function Editor({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const [writing, setWriting] = useState(false);
+  const [keyboardInset, setKeyboardInset] = useState(0);
 
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
@@ -356,6 +392,56 @@ export function Editor({
     return () => el.removeEventListener("click", onClick);
   }, [preview]);
 
+  const showBar = writing && !preview && !readOnly;
+
+  // Where the on-screen keyboard covers the page without resizing it (iOS, older Android),
+  // lift the bar by that much so it sits just above the keys.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!showBar || !vv) return;
+    const update = () =>
+      setKeyboardInset(Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)));
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+      setKeyboardInset(0);
+    };
+  }, [showBar]);
+
+  function runFormat(format: Format) {
+    const ta = textareaRef.current;
+    if (!ta || readOnly) return;
+    applyToTextarea(ta, format(ta.value, ta.selectionStart, ta.selectionEnd));
+  }
+
+  function handleKeyDown(e: KeyboardEvent) {
+    const ta = e.currentTarget as HTMLTextAreaElement;
+    if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.isComposing || e.keyCode === 229 || ta.selectionStart !== ta.selectionEnd) return;
+    const edit = continueList(ta.value, ta.selectionStart);
+    if (!edit) return;
+    e.preventDefault();
+    applyToTextarea(ta, edit);
+  }
+
+  function handlePaste(e: ClipboardEvent) {
+    const ta = e.currentTarget as HTMLTextAreaElement;
+    const pasted = e.clipboardData?.getData("text/plain") ?? "";
+    const edit = linkOnPaste(ta.value, ta.selectionStart, ta.selectionEnd, pasted);
+    if (!edit) return;
+    e.preventDefault();
+    applyToTextarea(ta, edit);
+  }
+
+  function handleFocusOut(e: FocusEvent) {
+    const next = e.relatedTarget as Node | null;
+    if (next && (barRef.current?.contains(next) || next === textareaRef.current)) return;
+    setWriting(false);
+  }
+
   const statusText = limit || status;
   const statusState =
     limit || status === "Not saved — retrying" ? "error" : status === "Saving" ? "saving" : "saved";
@@ -471,6 +557,10 @@ export function Editor({
             placeholder="Title"
             readOnly={readOnly}
             value={body}
+            onFocus={() => setWriting(true)}
+            onBlur={handleFocusOut}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             onInput={(e) => {
               const next = e.currentTarget.value;
               setBody(next);
@@ -487,6 +577,32 @@ export function Editor({
           )}
         </div>
       </div>
+
+      {showBar && (
+        <div
+          ref={barRef}
+          class="format-bar"
+          role="toolbar"
+          aria-label="Formatting"
+          style={keyboardInset ? { marginBottom: `${keyboardInset}px` } : undefined}
+        >
+          {FORMATS.map(({ label, run, Icon }) => (
+            <button
+              key={label}
+              type="button"
+              class="icon-btn"
+              aria-label={label}
+              // Keep focus (and the phone keyboard) in the note while tapping.
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onBlur={handleFocusOut}
+              onClick={() => runFormat(run)}
+            >
+              <Icon />
+            </button>
+          ))}
+        </div>
+      )}
 
       <dialog ref={dialogRef} aria-labelledby="delete-dialog-title" onClose={handleDialogClose}>
         <h1 id="delete-dialog-title" class="dialog-title">

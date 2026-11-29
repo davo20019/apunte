@@ -171,3 +171,55 @@ export function IconMark({ size = 40 }: { size?: number }) {
     </svg>
   );
 }
+
+export function IconHeading(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 20} class={props.class}>
+      <path d="M6 4v16" />
+      <path d="M18 4v16" />
+      <path d="M6 12h12" />
+    </Svg>
+  );
+}
+
+export function IconList(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 20} class={props.class}>
+      <path d="M9 6h11" />
+      <path d="M9 12h11" />
+      <path d="M9 18h11" />
+      <circle cx="4.5" cy="6" r="0.6" />
+      <circle cx="4.5" cy="12" r="0.6" />
+      <circle cx="4.5" cy="18" r="0.6" />
+    </Svg>
+  );
+}
+
+export function IconChecklist(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 20} class={props.class}>
+      <rect x="3" y="4" width="6" height="6" rx="1.5" />
+      <path d="m4.5 16 1.5 1.5 3-3" />
+      <path d="M13 7h8" />
+      <path d="M13 16h8" />
+    </Svg>
+  );
+}
+
+export function IconBold(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 20} class={props.class}>
+      <path d="M7 4h6a4 4 0 0 1 0 8H7Z" />
+      <path d="M7 12h7a4 4 0 0 1 0 8H7Z" />
+    </Svg>
+  );
+}
+
+export function IconLink(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 20} class={props.class}>
+      <path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1" />
+      <path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" />
+    </Svg>
+  );
+}

@@ -1364,3 +1364,18 @@ dialog[open]::backdrop {
   padding-left: 18px;
   overflow-wrap: anywhere;
 }
+
+/* Formatting bar: under the note, above the phone keyboard while typing */
+.format-bar {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 8px calc(2px + env(safe-area-inset-bottom));
+  background: var(--bg);
+}
+
+.format-bar .icon-btn {
+  flex: 1;
+  max-width: 64px;
+}
