@@ -50,7 +50,7 @@ test("hosted: owner setup, paid sign-up, and two accounts that never see each ot
   await expect(owner.page.getByLabel("Setup code")).toHaveValue("test-setup");
   await owner.page.getByLabel("Your email").fill("owner@example.com");
   await owner.page.getByRole("button", { name: "Create passkey" }).click();
-  await expect(owner.page.getByText("No notes yet.")).toBeVisible();
+  await expect(owner.page.getByText("No apuntes yet.")).toBeVisible();
   await writeNote(owner.page, "# Owner secret\nprivate");
   await expect(row(owner.page, "Owner secret")).toBeVisible();
   await signOut(owner.page);
@@ -73,7 +73,7 @@ test("hosted: owner setup, paid sign-up, and two accounts that never see each ot
   await buyer.page.getByRole("button", { name: "Create your passkey" }).click();
 
   // A new account starts empty: nothing of the owner's is in it.
-  await expect(buyer.page.getByText("No notes yet.")).toBeVisible();
+  await expect(buyer.page.getByText("No apuntes yet.")).toBeVisible();
   await expect(row(buyer.page, "Owner secret")).toHaveCount(0);
 
   await writeNote(buyer.page, "# Buyer note\nhello");
@@ -84,14 +84,14 @@ test("hosted: owner setup, paid sign-up, and two accounts that never see each ot
   await expect(row(buyer.page, "Buyer note")).toBeVisible();
   await expect(row(buyer.page, "Owner secret")).toHaveCount(0);
   await buyer.page.getByLabel("Search notes").fill("private");
-  await expect(buyer.page.getByText("No matching notes.")).toBeVisible();
+  await expect(buyer.page.getByText("No matching apuntes.")).toBeVisible();
 
   // 3. The owner signs back in and sees only their own note.
   await owner.page.getByRole("button", { name: "Sign in with passkey" }).click();
   await expect(row(owner.page, "Owner secret")).toBeVisible();
   await expect(row(owner.page, "Buyer note")).toHaveCount(0);
   await owner.page.getByLabel("Search notes").fill("hello");
-  await expect(owner.page.getByText("No matching notes.")).toBeVisible();
+  await expect(owner.page.getByText("No matching apuntes.")).toBeVisible();
 
   // 4. The same email cannot buy a second account.
   const visitor = await browser.newContext();

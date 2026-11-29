@@ -141,10 +141,10 @@ export function List({
   }
 
   return (
-    <aside class="pane-list" aria-label="Notes">
+    <aside class="pane-list" aria-label="Apuntes">
       <header class="topbar topbar-list">
         <div class="list-header-row">
-          <h1 class="list-heading">Notes</h1>
+          <h1 class="list-heading">Apuntes</h1>
           <div class="list-header-actions">
             <button
               type="button"
@@ -204,7 +204,7 @@ export function List({
 
       {notes.length === 0 ? (
         <div class="list-empty">
-          {loading ? "Loading…" : query.trim() ? "No matching notes." : "No notes yet."}
+          {loading ? "Loading…" : query.trim() ? "No matching apuntes." : "No apuntes yet."}
         </div>
       ) : (
         <ul ref={listRef} class="note-list" onKeyDown={handleListKeyDown}>

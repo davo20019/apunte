@@ -22,7 +22,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.goto("/setup?code=test-setup");
   await expect(page.getByLabel("Setup code")).toHaveValue("test-setup");
   await page.getByRole("button", { name: "Create passkey" }).click();
-  await expect(page.getByText("No notes yet.")).toBeVisible();
+  await expect(page.getByText("No apuntes yet.")).toBeVisible();
 
   // 2. Tap +, type "# Hello\nworld", see "Saved".
   await page.getByRole("button", { name: "New note" }).click();
@@ -44,7 +44,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await search.fill("wor");
   await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
   await search.fill("zzz");
-  await expect(page.getByText("No matching notes.")).toBeVisible();
+  await expect(page.getByText("No matching apuntes.")).toBeVisible();
   await search.fill("");
   await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
 
