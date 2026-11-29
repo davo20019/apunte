@@ -200,13 +200,29 @@ describe("uploading a plan", () => {
     ];
     for (const [error, reason] of cases) {
       const { target, notes } = fakeTarget({ failNote: (_, n) => (n >= 4 ? error : null) });
-      const out = await runImport(await plans(), target);
+      const out = await runImport(await plans(), target, undefined, [0, 0]);
       expect(out.stopped).toBe(reason);
       expect(notes.length).toBeLessThan(11);
     }
     const full = fakeTarget({ failFile: () => new ApiError(413, { error: "storage_full" }) });
     expect((await runImport(await plans(), full.target)).stopped).toBe("storage_full");
     expect(full.notes).toEqual([]);
+  });
+
+  it("retries a dropped connection before stopping", async () => {
+    let tries = 0;
+    const { target, notes } = fakeTarget({
+      // The fourth and fifth calls drop; both are tried again and go through.
+      failNote: (_, n) => {
+        if (n !== 4 && n !== 5) return null;
+        tries++;
+        return new TypeError("Failed to fetch");
+      },
+    });
+    const out = await runImport(await plans(), target, undefined, [0, 0, 0]);
+    expect(out).toMatchObject({ stopped: null, imported: 11 });
+    expect(notes).toHaveLength(11);
+    expect(tries).toBe(2);
   });
 
   it("records a note or file that is too big and carries on", async () => {

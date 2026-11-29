@@ -80,6 +80,25 @@ export interface ImportOutcome extends ImportProgress {
 
 const CONCURRENCY = 3;
 
+// A phone's connection drops now and then; over thousands of uploads one failure is likely.
+// Uploads are safe to repeat (a note already there answers 409), so wait and try again
+// before giving up: 1 + 2 + 4 + 8 + 15 seconds, about half a minute in all.
+const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function withRetry<T>(call: () => Promise<T>, delays: number[]): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      const delay = delays[attempt];
+      if (delay === undefined || stopReason(error) !== "network") throw error;
+      await sleep(delay);
+    }
+  }
+}
+
 class Stop extends Error {
   constructor(readonly reason: StopReason) {
     super(reason);
@@ -136,6 +155,7 @@ export async function runImport(
   plans: SourcePlan[],
   target: ImportTarget,
   onProgress: (p: ImportProgress) => void = () => {},
+  retryDelays: number[] = RETRY_DELAYS_MS,
 ): Promise<ImportOutcome> {
   const progress: ImportProgress = {
     notesTotal: plans.reduce((n, p) => n + p.plan.notes.length, 0),
@@ -153,7 +173,7 @@ export async function runImport(
     for (const { source, plan } of plans) {
       await pool(plan.files, async (file) => {
         try {
-          await target.putFile(file.key, file.data, file.contentType);
+          await withRetry(() => target.putFile(file.key, file.data, file.contentType), retryDelays);
         } catch (error) {
           const reason = stopReason(error);
           if (reason) throw new Stop(reason);
@@ -167,15 +187,19 @@ export async function runImport(
       });
       await pool(plan.notes, async (note) => {
         try {
-          const outcome = await target.putNote(note.id, {
-            body: note.body,
-            version: 0,
-            path: note.path,
-            source,
-            sourceRef: note.sourceRef,
-            ...(note.createdAt !== undefined ? { createdAt: note.createdAt } : {}),
-            ...(note.updatedAt !== undefined ? { updatedAt: note.updatedAt } : {}),
-          });
+          const outcome = await withRetry(
+            () =>
+              target.putNote(note.id, {
+                body: note.body,
+                version: 0,
+                path: note.path,
+                source,
+                sourceRef: note.sourceRef,
+                ...(note.createdAt !== undefined ? { createdAt: note.createdAt } : {}),
+                ...(note.updatedAt !== undefined ? { updatedAt: note.updatedAt } : {}),
+              }),
+            retryDelays,
+          );
           if (outcome === "exists") progress.existing++;
           else progress.imported++;
         } catch (error) {
