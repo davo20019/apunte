@@ -183,4 +183,85 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
     .toBe("- [ ] milk\n- [ ] eggs\ndone");
   await page.keyboard.press("ControlOrMeta+z");
   await expect(editor).not.toHaveValue("- [ ] milk\n- [ ] eggs\ndone");
+
+  // 14. Folders: move a note into a new nested folder, browse to it, start a note there.
+  await page.goto("/");
+  await page.locator(".note-row", { hasText: "Hello" }).click();
+  await expect(editor).toHaveValue("# Hello\nworld\noffline line");
+  const helloUrl = `/api/notes/${page.url().split("/n/")[1]}`;
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Move to folder" }).click();
+  const move = page.getByRole("dialog", { name: "Move to folder" });
+  await move.getByLabel("Folder name").fill("Work/Ideas");
+  await move.getByRole("button", { name: "New folder “Work/Ideas”" }).click();
+  await expect(move).toBeHidden();
+  await expect
+    .poll(async () => (await (await page.request.get(helloUrl)).json()).path, { timeout: 5000 })
+    .toBe("Work/Ideas");
+  await expect(editor).toHaveValue("# Hello\nworld\noffline line");
+
+  await page.getByRole("button", { name: "Back to list" }).click();
+  const helloRow = page.locator(".note-row", { hasText: "Hello" });
+  await expect(helloRow.locator(".note-row-path")).toHaveText("Work/Ideas");
+  // The Notion import already made a Work folder; count what is in it now.
+  const workCount = async () => {
+    const { folders } = (await (await page.request.get("/api/folders")).json()) as {
+      folders: { path: string; count: number }[];
+    };
+    return folders
+      .filter((f) => f.path === "Work" || f.path.startsWith("Work/"))
+      .reduce((sum, f) => sum + f.count, 0);
+  };
+  const inWork = await workCount();
+  expect(inWork).toBeGreaterThan(1);
+  await page.getByRole("button", { name: "Folders" }).click();
+  await expect(page).toHaveURL(/\/folders$/);
+  const rows = page.locator(".folder-row");
+  await expect(rows.locator(".folder-name").getByText("Ideas", { exact: true })).toBeVisible();
+  const folderNames = await rows.locator(".folder-name").allTextContents();
+  const work = folderNames.indexOf("Work");
+  expect(folderNames[0]).toBe("All notes");
+  expect(work).toBeGreaterThan(0);
+  expect(folderNames[work + 1]).toBe("Ideas");
+  const workRow = rows.nth(work);
+  const ideasRow = rows.nth(work + 1);
+  await expect(workRow.locator(".folder-count")).toHaveText(String(inWork));
+  await expect(ideasRow.locator(".folder-count")).toHaveText("1");
+  const indent = async (row: typeof workRow) =>
+    (await row.locator(".folder-name").boundingBox())?.x ?? 0;
+  expect(await indent(ideasRow)).toBeGreaterThan(await indent(workRow));
+
+  await workRow.click();
+  await expect(page).toHaveURL(/\/\?folder=Work$/);
+  await expect(page.getByRole("heading", { name: "Work" })).toBeVisible();
+  await expect(helloRow.locator(".note-row-path")).toHaveText("Ideas");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Work" })).toBeVisible();
+  await expect(helloRow).toBeVisible();
+  await expect(page.locator(".note-row")).toHaveCount(inWork);
+  await expect(page.locator(".note-row-title", { hasText: "Soup" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "New note" }).click();
+  await editor.fill("# Inside\nwork");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+  const insideUrl = `/api/notes/${page.url().split("/n/")[1]}`;
+  expect((await (await page.request.get(insideUrl)).json()).path).toBe("Work");
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(page.getByRole("heading", { name: "Work" })).toBeVisible();
+  const insideRow = page.locator(".note-row", { hasText: "Inside" });
+  await expect(insideRow).toBeVisible();
+  await expect(insideRow.locator(".note-row-path")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Folders" }).click();
+  await expect(
+    page.locator(".folder-row", { hasText: "Work" }).first().locator(".folder-count"),
+  ).toHaveText(String(inWork + 1));
+  await page.getByRole("link", { name: "All notes" }).click();
+  await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
+
+  // Search from inside a folder looks through every note.
+  await page.goto("/?folder=Work");
+  await page.getByLabel("Search notes").fill("Soup");
+  await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
 });
