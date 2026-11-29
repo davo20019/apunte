@@ -117,3 +117,16 @@ describe("markdown source lines", () => {
     expect(lines(html)).toEqual(["li:0", "li:1"]);
   });
 });
+
+describe("links", () => {
+  it("opens other sites in a new tab and keeps app links in place", async () => {
+    const html = await renderSafeMarkdown(
+      '[Best Buy](https://bestbuy.com "shop") and [note](/n/abc)',
+    );
+    expect(html).toContain(
+      '<a href="https://bestbuy.com" title="shop" target="_blank" rel="noopener noreferrer">Best Buy</a>',
+    );
+    expect(html).toContain('<a href="/n/abc">note</a>');
+    expect(await renderSafeMarkdown("[x](javascript:alert(1))")).not.toContain("<a");
+  });
+});

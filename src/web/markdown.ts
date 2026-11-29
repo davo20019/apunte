@@ -139,7 +139,11 @@ async function parse(
       },
       link(token) {
         if (!isSafeUrl(token.href)) return escapeHtml(token.text);
-        return false;
+        // Links to other sites open in a new tab, so the app (often installed) stays put.
+        if (!/^https?:\/\//i.test(token.href)) return false;
+        const title = token.title ? ` title="${escapeHtml(token.title)}"` : "";
+        const text = this.parser.parseInline(token.tokens);
+        return `<a href="${escapeHtml(token.href)}"${title} target="_blank" rel="noopener noreferrer">${text}</a>`;
       },
       image(token) {
         if (!isSafeUrl(token.href)) return escapeHtml(token.text);
