@@ -110,6 +110,26 @@ describe("worker", () => {
     expect((await call(real, "/api/hosted/fake-checkout/cs_fake_1")).status).toBe(404);
   });
 
+  it.each(["https://app.example.com", "http://localhost.example.com", "http://10.0.0.5:8787"])(
+    "HOSTED_FAKE is ignored for a request that arrives on %s, even with a local APP_URL",
+    async (origin) => {
+      const res = await call(envWith(FAKE), "/api/auth/me", undefined, origin);
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "hosted_misconfigured" });
+      const checkout = await call(
+        envWith(FAKE),
+        "/api/hosted/fake-checkout/cs_fake_1",
+        { method: "POST" },
+        origin,
+      );
+      expect(checkout.status).toBe(500);
+      // The same request on the local address is served.
+      for (const local of [LOCAL, "http://localhost:8787"]) {
+        expect((await call(envWith(FAKE), "/api/auth/me", undefined, local)).status).toBe(200);
+      }
+    },
+  );
+
   it("HOSTED_FAKE locally needs APP_URL and PRICE_LABEL only", async () => {
     const res = await call(envWith(FAKE), "/api/auth/me");
     expect(res.status).toBe(200);

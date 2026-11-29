@@ -101,7 +101,7 @@ describe("D1AccountStore users", () => {
 
     await accounts.lapseNow("u1", 8000);
     await accounts.markWarned("u1", 8500);
-    await accounts.extendPaid("u1", 20000, "sub_again");
+    await accounts.extendPaid("u1", 20000, "sub_again", 8600);
     expect(await notes.getUser("u1")).toMatchObject({
       status: "active",
       lapsedAt: null,
@@ -110,6 +110,60 @@ describe("D1AccountStore users", () => {
     });
     const row = await db.prepare("SELECT delete_warned_at FROM users WHERE id = 'u1'").first();
     expect(row).toEqual({ delete_warned_at: null });
+  });
+
+  it("extendPaid does not bring back the subscription that was reversed", async () => {
+    await paid("u1", { paidUntil: 9000, subscriptionId: "sub_1" });
+    await accounts.lapseNow("u1", 5000);
+    // A late or repeated payment event for the refunded subscription is void.
+    await accounts.extendPaid("u1", 9000, "sub_1", 5100);
+    await accounts.extendPaid("u1", 90000, "sub_1", 5100);
+    expect(await notes.getUser("u1")).toMatchObject({
+      status: "lapsed",
+      lapsedAt: 5000,
+      paidUntil: 5000,
+    });
+    // Paying again, on a new subscription, does.
+    await accounts.extendPaid("u1", 90000, "sub_2", 5200);
+    expect(await notes.getUser("u1")).toMatchObject({
+      status: "active",
+      lapsedAt: null,
+      paidUntil: 90000,
+      billingSubId: "sub_2",
+    });
+    // And the old reversal is forgotten with it: sub_2 renews normally.
+    await accounts.extendPaid("u1", 95000, "sub_2", 5300);
+    expect((await notes.getUser("u1"))?.paidUntil).toBe(95000);
+  });
+
+  it("extendPaid with a period that is already over leaves a lapsed account lapsed", async () => {
+    await paid("u1", { paidUntil: 1000 });
+    const lapsedAt = 1000 + 14 * DAY + 1;
+    await accounts.markLapsed("u1", lapsedAt);
+    await accounts.markWarned("u1", lapsedAt + 5);
+    for (const until of [500, 1000, lapsedAt + 10]) {
+      await accounts.extendPaid("u1", until, "sub_old", lapsedAt + 10);
+    }
+    expect(await notes.getUser("u1")).toMatchObject({
+      status: "lapsed",
+      lapsedAt,
+      paidUntil: 1000,
+      billingSubId: "sub_u1",
+    });
+    const row = await db.prepare("SELECT delete_warned_at FROM users WHERE id = 'u1'").first();
+    expect(row).toEqual({ delete_warned_at: lapsedAt + 5 });
+    // One millisecond of paid time left is enough.
+    await accounts.extendPaid("u1", lapsedAt + 11, "sub_new", lapsedAt + 10);
+    expect(await notes.getUser("u1")).toMatchObject({ status: "active", lapsedAt: null });
+  });
+
+  it("createPaidUser refuses a customer that was deleted", async () => {
+    await paid("gone", { customerId: "cus_gone" });
+    await accounts.deleteUser("gone", T0);
+    expect(await paid("back", { customerId: "cus_gone" })).toBeNull();
+    expect(await notes.getUser("back")).toBeNull();
+    expect(await accounts.findUserByCustomer("cus_gone")).toBeNull();
+    expect(await paid("other", { customerId: "cus_other" })).not.toBeNull();
   });
 
   it("lapseNow sets status and lapsed_at and pulls paid_until back to now at most", async () => {
@@ -134,14 +188,18 @@ describe("D1AccountStore users", () => {
 
   it("markLapsed sets status and lapsed_at and leaves paid_until alone", async () => {
     await paid("u1", { paidUntil: 9000 });
-    await accounts.markLapsed("u1", 5000);
+    const over = 9000 + 14 * DAY + 1;
+    // Not before grace is over, to the millisecond: the caller's list may be stale.
+    await accounts.markLapsed("u1", over - 1);
+    expect(await notes.getUser("u1")).toMatchObject({ status: "active", lapsedAt: null });
+    await accounts.markLapsed("u1", over);
     expect(await notes.getUser("u1")).toMatchObject({
       status: "lapsed",
-      lapsedAt: 5000,
+      lapsedAt: over,
       paidUntil: 9000,
     });
-    await accounts.markLapsed("u1", 7000);
-    expect((await notes.getUser("u1"))?.lapsedAt).toBe(5000);
+    await accounts.markLapsed("u1", over + 2000);
+    expect((await notes.getUser("u1"))?.lapsedAt).toBe(over);
   });
 
   it("the owner never lapses", async () => {
@@ -234,6 +292,14 @@ describe("D1AccountStore events and rate limits", () => {
     expect(await accounts.seenEvent("evt_1", 1000)).toBe(false);
     expect(await accounts.seenEvent("evt_1", 2000)).toBe(true);
     expect(await accounts.seenEvent("evt_2", 2000)).toBe(false);
+  });
+
+  it("forgetEvent makes an event new again", async () => {
+    expect(await accounts.seenEvent("evt_1", 1000)).toBe(false);
+    await accounts.forgetEvent("evt_1");
+    await accounts.forgetEvent("evt_never_seen");
+    expect(await accounts.seenEvent("evt_1", 2000)).toBe(false);
+    expect(await accounts.seenEvent("evt_1", 3000)).toBe(true);
   });
 
   it("of 10 concurrent seenEvent calls exactly one is the first", async () => {
@@ -378,7 +444,7 @@ describe("D1AccountStore job queries", () => {
     expect(ids(await accounts.usersToLapse(boundary + 1))).toEqual(["u1"]);
 
     await paid("current", { paidUntil: boundary + DAY });
-    await paid("already", { paidUntil: T0 - DAY });
+    await paid("already", { paidUntil: T0 - 15 * DAY });
     await accounts.markLapsed("already", T0);
     const owner = await notes.ensureOwner(T0);
     await setUser(owner, { paid_until: 1 });
@@ -389,7 +455,7 @@ describe("D1AccountStore job queries", () => {
   });
 
   it("usersToWarn: lapsed 83 days ago or more, not yet warned", async () => {
-    await paid("u1", { paidUntil: T0 - DAY });
+    await paid("u1", { paidUntil: T0 - 15 * DAY });
     await accounts.markLapsed("u1", T0);
     const boundary = T0 + 83 * DAY;
     expect(ids(await accounts.usersToWarn(boundary - 1))).toEqual([]);
@@ -403,14 +469,14 @@ describe("D1AccountStore job queries", () => {
     expect(ids(await accounts.usersToWarn(boundary + 1))).toEqual([]);
 
     // Paying again clears the warning, so a later lapse warns afresh.
-    await accounts.extendPaid("u1", boundary + DAY, "sub_u1");
+    await accounts.extendPaid("u1", boundary + DAY, "sub_u1", boundary);
     expect(ids(await accounts.usersToWarn(boundary + 500 * DAY))).toEqual([]);
     await accounts.markLapsed("u1", boundary + 20 * DAY);
     expect(ids(await accounts.usersToWarn(boundary + 20 * DAY + 83 * DAY))).toEqual(["u1"]);
   });
 
   it("usersToDelete: lapsed 90 days ago or more", async () => {
-    await paid("u1", { paidUntil: T0 - DAY });
+    await paid("u1", { paidUntil: T0 - 15 * DAY });
     await accounts.markLapsed("u1", T0);
     const boundary = T0 + 90 * DAY;
     expect(ids(await accounts.usersToDelete(boundary - 1))).toEqual([]);
@@ -421,7 +487,7 @@ describe("D1AccountStore job queries", () => {
     await notes.ensureOwner(T0 - 500 * DAY);
     expect(ids(await accounts.usersToDelete(boundary + 1))).toEqual(["u1"]);
 
-    await accounts.extendPaid("u1", boundary + DAY, "sub_u1");
+    await accounts.extendPaid("u1", boundary + DAY, "sub_u1", boundary);
     expect(ids(await accounts.usersToDelete(boundary + 1))).toEqual([]);
   });
 });

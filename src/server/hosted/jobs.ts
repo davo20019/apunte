@@ -1,3 +1,4 @@
+import { GRACE_MS } from "../account.js";
 import type { Deps, User } from "../types.js";
 import { deleteWarningEmail, lapsedEmail } from "./emails.js";
 import { sendFinish } from "./recovery.js";
@@ -39,7 +40,7 @@ export async function deleteAccount(deps: Deps, user: User, now: number): Promis
 // would take the user off the queue has not happened.
 async function each(
   next: () => Promise<User[]>,
-  handle: (user: User) => Promise<void>,
+  handle: (user: User) => Promise<boolean>,
 ): Promise<number> {
   const tried = new Set<string>();
   let done = 0;
@@ -54,8 +55,7 @@ async function each(
     for (const user of batch) {
       tried.add(user.id);
       try {
-        await handle(user);
-        done += 1;
+        if (await handle(user)) done += 1;
       } catch {
         // Next run.
       }
@@ -71,6 +71,12 @@ export async function runJobs(
   if (!deps.hosted) return { finish: 0, lapsed: 0, warned: 0, deleted: 0 };
   const { accounts, mailer, appUrl } = deps.hosted;
   const renewUrl = `${appUrl}/settings`;
+  // The lists are read once per batch, and mail and billing calls take time: someone
+  // on a list may have renewed since. Each step looks at the account again first.
+  const fresh = async (listed: User): Promise<User | null> => {
+    const user = await deps.notes.getUser(listed.id);
+    return user?.plan === "paid" ? user : null;
+  };
 
   // Mail first, mark second: if the mail fails the mark is not set, and the next run retries.
   const finish = await each(
@@ -78,6 +84,7 @@ export async function runJobs(
     async (user) => {
       await sendFinish(deps, user);
       await accounts.markFinishSent(user.id, now);
+      return true;
     },
   );
 
@@ -85,20 +92,32 @@ export async function runJobs(
   // (see accountState), so waiting for the mail to go through locks nobody in or out.
   const lapsed = await each(
     () => accounts.usersToLapse(now),
-    async (user) => {
+    async (listed) => {
+      const user = await fresh(listed);
+      if (
+        user?.status !== "active" ||
+        user.paidUntil === null ||
+        user.paidUntil + GRACE_MS >= now
+      ) {
+        return false;
+      }
       if (user.email) {
         await mailer.send({
           to: user.email,
           ...lapsedEmail({ renewUrl, deleteOn: day(now + DELETE_AFTER_MS) }),
         });
       }
+      // The store checks once more, in case they renewed while the mail went out.
       await accounts.markLapsed(user.id, now);
+      return true;
     },
   );
 
   const warned = await each(
     () => accounts.usersToWarn(now),
-    async (user) => {
+    async (listed) => {
+      const user = await fresh(listed);
+      if (user?.status !== "lapsed" || user.lapsedAt === null) return false;
       if (user.email) {
         await mailer.send({
           to: user.email,
@@ -109,12 +128,24 @@ export async function runJobs(
         });
       }
       await accounts.markWarned(user.id, now);
+      return true;
     },
   );
 
   const deleted = await each(
     () => accounts.usersToDelete(now),
-    (user) => deleteAccount(deps, user, now),
+    async (listed) => {
+      const user = await fresh(listed);
+      if (
+        user?.status !== "lapsed" ||
+        user.lapsedAt === null ||
+        user.lapsedAt + DELETE_AFTER_MS > now
+      ) {
+        return false;
+      }
+      await deleteAccount(deps, user, now);
+      return true;
+    },
   );
 
   return { finish, lapsed, warned, deleted };

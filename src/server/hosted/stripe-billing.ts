@@ -30,6 +30,25 @@ function periodEnd(value: unknown): number {
   return Number.isFinite(seconds) ? seconds * 1000 : 0;
 }
 
+// Every price id on a subscription's items.
+function subscriptionPrices(value: unknown): string[] {
+  const items = object(object(value)?.items)?.data;
+  if (!Array.isArray(items)) return [];
+  return items.map((item) => idOf(object(item)?.price)).filter((id) => id !== "");
+}
+
+// Every price id on an invoice's lines, in the current and the older shape.
+function invoicePrices(lines: unknown): string[] {
+  if (!Array.isArray(lines)) return [];
+  return lines
+    .map((line) => {
+      const l = object(line);
+      const current = object(object(l?.pricing)?.price_details)?.price;
+      return idOf(current ?? l?.price);
+    })
+    .filter((id) => id !== "");
+}
+
 function fromHex(hex: string): Uint8Array | null {
   if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
   const bytes = new Uint8Array(hex.length / 2);
@@ -208,17 +227,30 @@ export class StripeBilling implements Billing {
       return null;
     }
     const event = object(parsed);
-    const id = text(event?.id);
+    // Events are told apart by id: one without an id cannot be recorded safely.
+    if (typeof event?.id !== "string" || !event.id.trim()) return null;
+    const id = event.id;
+    const ignored: BillingEvent = { id, type: "ignored" };
+    // Only our own price makes or extends an account. Other products on the same
+    // Stripe account send the same event types.
+    const foreign = (prices: string[]) => prices.length > 0 && !prices.includes(this.o.priceId);
     const obj = object(object(event?.data)?.object);
 
     if (event?.type === "checkout.session.completed") {
-      if (obj?.payment_status !== "paid" || !obj.customer || !obj.subscription) {
-        return { id, type: "ignored" };
+      if (
+        obj?.mode !== "subscription" ||
+        obj.payment_status !== "paid" ||
+        !obj.customer ||
+        !obj.subscription
+      ) {
+        return ignored;
       }
       const customerId = idOf(obj.customer);
       const subscriptionId = idOf(obj.subscription);
       if (!customerId || !subscriptionId) return { id, type: "ignored" };
       const sub = await this.request("GET", `/subscriptions/${encodeURIComponent(subscriptionId)}`);
+      const paidUntil = periodEnd(sub);
+      if (foreign(subscriptionPrices(sub)) || paidUntil <= 0) return ignored;
       return {
         id,
         type: "paid",
@@ -226,7 +258,7 @@ export class StripeBilling implements Billing {
         subscriptionId,
         email:
           nullableText(object(obj.customer_details)?.email) ?? nullableText(obj.customer_email),
-        paidUntil: periodEnd(sub),
+        paidUntil,
         userId: nullableText(obj.client_reference_id),
       };
     }
@@ -240,17 +272,24 @@ export class StripeBilling implements Billing {
       const items = lines?.data;
       const firstLine = object(Array.isArray(items) ? items[0] : undefined);
       const end = object(firstLine?.period)?.end;
+      const linePrices = invoicePrices(items);
+      if (foreign(linePrices)) return ignored;
       let paidUntil = 0;
       if (end !== undefined && end !== null) {
         const seconds = Number(end);
         if (Number.isFinite(seconds)) paidUntil = seconds * 1000;
-      } else {
+      }
+      // The subscription settles whatever the invoice leaves open: the price when
+      // no line names one, the period end when no line carries it.
+      if (linePrices.length === 0 || end === undefined || end === null) {
         const sub = await this.request(
           "GET",
           `/subscriptions/${encodeURIComponent(subscriptionId)}`,
         );
-        paidUntil = periodEnd(sub);
+        if (linePrices.length === 0 && foreign(subscriptionPrices(sub))) return ignored;
+        if (end === undefined || end === null) paidUntil = periodEnd(sub);
       }
+      if (paidUntil <= 0) return ignored;
       return {
         id,
         type: "paid",

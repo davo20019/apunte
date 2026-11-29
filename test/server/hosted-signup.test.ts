@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { applyEvent } from "../../src/server/hosted/billing-routes.js";
 import { hashSecret, newSecret } from "../../src/server/hosted/links.js";
 import { claimFor, normalizeEmail } from "../../src/server/hosted/signup.js";
 import {
@@ -384,6 +385,41 @@ describe("renewal through welcome", () => {
     });
     // The link is spent.
     expect((await welcome(co.id, `apunte_checkout=${secret}`)).status).toBe(400);
+  });
+
+  it("a renewal that was refunded is not brought back by opening its welcome link", async () => {
+    const { user } = await w.paidUser("ren", w.deps.now() + 10 * DAY);
+    const co = await w.billing.createCheckout({
+      customerId: "cus_ren",
+      userId: user.id,
+      successUrl: "x",
+      cancelUrl: "y",
+    });
+    const secret = newSecret();
+    await w.accounts.putLink(await hashSecret(secret), {
+      userId: user.id,
+      kind: "checkout",
+      ref: co.id,
+      expiresAt: w.deps.now() + 60_000,
+    });
+    const until = w.deps.now() + 2 * YEAR;
+    w.billing.pay(co.id, { customerId: "cus_ren", subscriptionId: "sub_ren2", paidUntil: until });
+    // The provider reports the payment, then its refund, before the browser comes back.
+    await applyEvent(w.deps, {
+      id: "evt_paid",
+      type: "paid",
+      customerId: "cus_ren",
+      subscriptionId: "sub_ren2",
+      email: null,
+      paidUntil: until,
+      userId: user.id,
+    });
+    await applyEvent(w.deps, { id: "evt_rev", type: "reversed", customerId: "cus_ren" });
+    const lapsed = await w.mustUser(user.id);
+    expect(lapsed).toMatchObject({ status: "lapsed", paidUntil: w.deps.now() });
+
+    await welcome(co.id, `apunte_checkout=${secret}`);
+    expect(await w.mustUser(user.id)).toEqual(lapsed);
   });
 
   it("a renewal checkout does not answer to a cookie made for someone else", async () => {

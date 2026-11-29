@@ -268,17 +268,48 @@ describe("hosted passkeys", () => {
     },
   );
 
-  it.each([{ kind: "recover" as const }, { kind: "claim" as const, ref: "recover" }])(
-    "accepts recovery claims with existing passkeys: %j",
-    async (extra) => {
-      const user = await addUser(deps);
-      await addKey(user.userId);
-      const link = await claim(user.userId, extra);
-      const res = await register(link.cookie);
-      expect(res.status).toBe(200);
-      expect(await deps.notes.listPasskeys(user.userId)).toHaveLength(2);
-    },
-  );
+  it("accepts a recovery claim for a user with existing passkeys", async () => {
+    const user = await addUser(deps);
+    await addKey(user.userId);
+    const link = await claim(user.userId, { kind: "claim", ref: "recover" });
+    const res = await register(link.cookie);
+    expect(res.status).toBe(200);
+    expect(await deps.notes.listPasskeys(user.userId)).toHaveLength(2);
+  });
+
+  it("an emailed recover link is not a claim cookie: it must go through /claim", async () => {
+    const user = await addUser(deps);
+    await addKey(user.userId);
+    for (const ref of [null, "recover"]) {
+      const link = await claim(user.userId, { kind: "recover", ref });
+      for (const path of ["/register/options", "/register/verify"]) {
+        const res = await request(path, { name: "Laptop" }, link.cookie);
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ error: "invalid_link" });
+      }
+      // Still unused, and the user's session was not touched.
+      expect((await base.accounts.getLink(link.hash))?.usedAt).toBeNull();
+    }
+    expect(registration).not.toHaveBeenCalled();
+    expect(await deps.notes.listPasskeys(user.userId)).toHaveLength(1);
+    expect(await (await request("/me", undefined, user.cookie)).json()).toMatchObject({
+      signedIn: true,
+    });
+  });
+
+  it("recovery works for a user who already has ten passkeys", async () => {
+    const user = await addUser(deps);
+    for (let i = 0; i < 10; i++) await addKey(user.userId, `key-${i}`);
+    // The limit still holds for the signed-in user adding one more.
+    const more = await request("/register/options", { name: "Laptop" }, user.cookie);
+    expect(more.status).toBe(403);
+    expect(await more.json()).toEqual({ error: "passkey_limit" });
+    const link = await claim(user.userId, { kind: "claim", ref: "recover" });
+    const res = await register(link.cookie);
+    expect(res.status).toBe(200);
+    expect(sessionCookie(res)).not.toBe("");
+    expect(await deps.notes.listPasskeys(user.userId)).toHaveLength(11);
+  });
 
   it("rejects expired, used, missing, wrong-kind and orphan claim cookies", async () => {
     const user = await addUser(deps);

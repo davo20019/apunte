@@ -366,6 +366,79 @@ describe("lapse, warning and deletion", () => {
     expect(await w.deps.notes.getUser(bea.user.id)).toBeNull();
   });
 
+  it("someone who renews while the run is busy with another account is not lapsed", async () => {
+    const paidUntil = start + 10 * DAY;
+    const ann = await settled("ann", paidUntil);
+    const bea = await settled("bea", paidUntil + 1);
+    w.clock.now = paidUntil + GRACE + 2;
+    const renewedUntil = w.deps.now() + YEAR;
+    const send = w.mailer.send.bind(w.mailer);
+    w.mailer.send = async (m) => {
+      // Bea's payment lands while Ann's mail is going out.
+      if (m.to === "ann@test.dev") {
+        await applyEvent(w.deps, {
+          id: "evt_bea",
+          type: "paid",
+          customerId: "cus_bea",
+          subscriptionId: "sub_bea",
+          email: null,
+          paidUntil: renewedUntil,
+          userId: null,
+        });
+      }
+      await send(m);
+    };
+    expect(await run()).toEqual({ ...NONE, lapsed: 1 });
+    expect((await w.mustUser(ann.user.id)).status).toBe("lapsed");
+    expect(await w.mustUser(bea.user.id)).toMatchObject({
+      status: "active",
+      lapsedAt: null,
+      paidUntil: renewedUntil,
+    });
+    expect(mailsTo("bea@test.dev")).toHaveLength(0);
+  });
+
+  it("someone who renews while another account is being deleted is not deleted", async () => {
+    const paidUntil = start + 10 * DAY;
+    const ann = await settled("ann", paidUntil);
+    const bea = await settled("bea", paidUntil + 1);
+    const annLapsedAt = paidUntil + GRACE + 1;
+    const beaLapsedAt = paidUntil + GRACE + 2;
+    w.clock.now = annLapsedAt;
+    await run();
+    w.clock.now = beaLapsedAt;
+    await run();
+    w.clock.now = beaLapsedAt + 83 * DAY;
+    await run();
+    w.clock.now = beaLapsedAt + 90 * DAY;
+    const renewedUntil = w.deps.now() + YEAR;
+    w.billing.cancelNow = async (subscriptionId) => {
+      w.billing.cancelled.push(subscriptionId);
+      // Bea's payment lands while Ann's subscription is being cancelled.
+      if (subscriptionId === "sub_ann") {
+        await applyEvent(w.deps, {
+          id: "evt_bea",
+          type: "paid",
+          customerId: "cus_bea",
+          subscriptionId: "sub_bea2",
+          email: null,
+          paidUntil: renewedUntil,
+          userId: null,
+        });
+      }
+    };
+    expect(await run()).toEqual({ ...NONE, deleted: 1 });
+    expect(await w.deps.notes.getUser(ann.user.id)).toBeNull();
+    expect(await w.mustUser(bea.user.id)).toMatchObject({
+      status: "active",
+      paidUntil: renewedUntil,
+    });
+    expect((await w.deps.notes.getNote(bea.user.id, bea.noteId))?.body).toBe("# Note of bea");
+    expect(w.billing.cancelled).toEqual(["sub_ann"]);
+    expect(await w.accounts.isDeletedCustomer("cus_bea")).toBe(false);
+    expect((await w.deps.files.list(bea.user.id, null, 10)).keys).toEqual(["a.txt"]);
+  });
+
   it("the owner is never touched", async () => {
     w.clock.now = start + 10 * YEAR;
     expect(await run()).toEqual(NONE);

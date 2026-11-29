@@ -158,12 +158,137 @@ describe("webhook", () => {
 
     // A replayed reversal does not lapse an account that has paid again since.
     await deliver({ id: "evt_rev", type: "reversed", customerId: "cus_ann" });
-    await deliver(paid("ann", w.deps.now() + 2 * YEAR));
+    await deliver(paid("ann", w.deps.now() + 2 * YEAR, { subscriptionId: "sub_ann2" }));
     await deliver({ id: "evt_rev", type: "reversed", customerId: "cus_ann" });
     expect(await w.mustUser(user.id)).toMatchObject({
       status: "active",
       paidUntil: w.deps.now() + 2 * YEAR,
     });
+  });
+
+  it("an event that fails half way is applied when the provider retries it", async () => {
+    const { user } = await w.paidUser("ann", w.deps.now() + DAY);
+    const extendPaid = w.accounts.extendPaid.bind(w.accounts);
+    let failures = 1;
+    w.accounts.extendPaid = async (...args) => {
+      if (failures-- > 0) throw new Error("database is down");
+      await extendPaid(...args);
+    };
+    const event = paid("ann", w.deps.now() + YEAR);
+    const first = await deliver(event);
+    expect(first.status).toBe(500);
+    expect((await w.mustUser(user.id)).paidUntil).toBe(w.deps.now() + DAY);
+
+    const retry = await deliver(event);
+    expect(retry.status).toBe(200);
+    expect((await w.mustUser(user.id)).paidUntil).toBe(w.deps.now() + YEAR);
+    // Applied now, so a third copy is a replay again.
+    expect(await w.accounts.seenEvent(event.id, w.deps.now())).toBe(true);
+  });
+
+  it("a late paid event for a reversed subscription does not reactivate; a new one does", async () => {
+    const until = w.deps.now() + YEAR;
+    await deliver(paid("ann", until));
+    const user = await w.accounts.findUserByCustomer("cus_ann");
+    if (!user) throw new Error("no user");
+    const cookie = await w.sessionFor(user.id);
+    expect((await writeNote(cookie)).status).toBe(200);
+
+    await deliver({ id: "evt_rev", type: "reversed", customerId: "cus_ann" });
+    // The invoice event for the same payment arrives late, or is sent again.
+    await deliver(paid("ann", until));
+    await deliver(paid("ann", until + YEAR));
+    expect(await w.mustUser(user.id)).toMatchObject({
+      status: "lapsed",
+      lapsedAt: w.deps.now(),
+      paidUntil: w.deps.now(),
+    });
+    const blocked = await w.app.request(`${ORIGIN}/api/notes/${NOTE}`, {
+      method: "PUT",
+      headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Changed", version: 1 }),
+    });
+    expect(blocked.status).toBe(402);
+
+    await deliver(paid("ann", until, { subscriptionId: "sub_ann2" }));
+    expect(await w.mustUser(user.id)).toMatchObject({
+      status: "active",
+      lapsedAt: null,
+      paidUntil: until,
+      billingSubId: "sub_ann2",
+    });
+    const allowed = await w.app.request(`${ORIGIN}/api/notes/${NOTE}`, {
+      method: "PUT",
+      headers: { Origin: ORIGIN, Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Changed", version: 1 }),
+    });
+    expect(allowed.status).toBe(200);
+  });
+
+  it("an old paid event on a lapsed account leaves it lapsed and its deletion date alone", async () => {
+    const { user } = await w.paidUser("ann", w.deps.now() + DAY);
+    w.clock.now += 20 * DAY;
+    const lapsedAt = w.deps.now();
+    await w.accounts.markLapsed(user.id, lapsedAt);
+    w.clock.now += 5 * DAY;
+    for (const until of [lapsedAt - 30 * DAY, lapsedAt, w.deps.now()]) {
+      await deliver(paid("ann", until, { subscriptionId: "sub_late" }));
+    }
+    expect(await w.mustUser(user.id)).toMatchObject({
+      status: "lapsed",
+      lapsedAt,
+      billingSubId: "sub_ann",
+    });
+  });
+
+  it("refuses a body over 1 MB, declared or not, before parsing it", async () => {
+    const { user } = await w.paidUser("ann", w.deps.now() + DAY);
+    w.billing.nextEvent = paid("ann", w.deps.now() + YEAR);
+    let parsed = 0;
+    const parseWebhook = w.billing.parseWebhook.bind(w.billing);
+    w.billing.parseWebhook = async (...args) => {
+      parsed += 1;
+      return parseWebhook(...args);
+    };
+    const big = "x".repeat(1024 * 1024 + 1);
+    const declared = await w.app.request(`${ORIGIN}/api/hosted/webhook`, {
+      method: "POST",
+      headers: { "Stripe-Signature": "good", "Content-Length": String(big.length) },
+      body: big,
+    });
+    // No Content-Length: the stream is cut off at the cap.
+    const chunk = new Uint8Array(64 * 1024);
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent > 2 * 1024 * 1024) return controller.close();
+        sent += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+    });
+    const streamed = await w.app.request(
+      new Request(`${ORIGIN}/api/hosted/webhook`, {
+        method: "POST",
+        headers: { "Stripe-Signature": "good" },
+        body: stream,
+        duplex: "half",
+      } as RequestInit),
+    );
+    for (const res of [declared, streamed]) {
+      expect(res.status).toBe(413);
+      expect(await res.json()).toEqual({ error: "too_large" });
+    }
+    expect(parsed).toBe(0);
+    expect((await w.mustUser(user.id)).paidUntil).toBe(w.deps.now() + DAY);
+
+    // Exactly 1 MB is read and handed on.
+    const exact = await w.app.request(`${ORIGIN}/api/hosted/webhook`, {
+      method: "POST",
+      headers: { "Stripe-Signature": "good" },
+      body: "x".repeat(1024 * 1024),
+    });
+    expect(exact.status).toBe(200);
+    expect(parsed).toBe(1);
   });
 
   it("a replayed paid event for a new customer creates one user", async () => {

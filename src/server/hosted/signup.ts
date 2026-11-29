@@ -108,7 +108,7 @@ export function signupRoutes(deps: Deps): Hono<{ Variables: { principal: Princip
     if (checkout.userId !== null) {
       // A renewal. The link was made for the signed-in user who asked for it.
       if (link.userId !== checkout.userId) return c.json({ error: "invalid_link" }, 400);
-      await accounts.extendPaid(checkout.userId, checkout.paidUntil, checkout.subscriptionId);
+      await accounts.extendPaid(checkout.userId, checkout.paidUntil, checkout.subscriptionId, now);
       await accounts.useLink(cookieHash, now);
       clearSecretCookie(c, CHECKOUT_COOKIE);
       return c.json({ renewed: true });

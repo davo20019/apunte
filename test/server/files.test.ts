@@ -51,6 +51,8 @@ describe("files storage and routes", () => {
     expect(getRes.status).toBe(200);
     expect(getRes.headers.get("Content-Type")).toBe("image/png");
     expect(getRes.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable");
+    // Another account in the same browser must not be served this one's cached copy.
+    expect(getRes.headers.get("Vary")).toBe("Cookie");
     expect(getRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(getRes.headers.get("Content-Disposition")).toBeNull();
     expect(new Uint8Array(await getRes.arrayBuffer())).toEqual(bytes);

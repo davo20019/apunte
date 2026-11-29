@@ -8,6 +8,8 @@ ALTER TABLE users ADD COLUMN bytes_used INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN lapsed_at INTEGER;
 ALTER TABLE users ADD COLUMN finish_sent_at INTEGER;
 ALTER TABLE users ADD COLUMN delete_warned_at INTEGER;
+-- The subscription whose payment was refunded or disputed; a late payment event for it is void.
+ALTER TABLE users ADD COLUMN reversed_sub_id TEXT;
 
 CREATE UNIQUE INDEX idx_users_email ON users(email) WHERE email IS NOT NULL;
 CREATE UNIQUE INDEX idx_users_billing_customer ON users(billing_customer_id) WHERE billing_customer_id IS NOT NULL;

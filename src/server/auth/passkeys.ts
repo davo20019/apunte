@@ -287,14 +287,16 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
             !link ||
             link.usedAt !== null ||
             link.expiresAt <= deps.now() ||
-            (link.kind !== "claim" && link.kind !== "recover") ||
+            // Only what /welcome and /claim hand out. An emailed recover link is not a
+            // claim: it has to go through /claim, which signs the old sessions out.
+            link.kind !== "claim" ||
             link.userId === null
           ) {
             return c.json({ error: "invalid_link" }, 400);
           }
           registration.userId = link.userId;
           registration.claimHash = claimHash;
-          registration.recovery = link.kind === "recover" || link.ref === "recover";
+          registration.recovery = link.ref === "recover";
           if (!registration.recovery && (await deps.notes.listPasskeys(link.userId)).length > 0) {
             return c.json({ error: "already_claimed" }, 409);
           }
@@ -319,8 +321,10 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
             registration.claimHash ? 400 : 403,
           );
         registration.email = user.email ?? undefined;
+        // Recovery is exempt: someone who lost every passkey must still get back in.
         if (
           user.plan === "paid" &&
+          !registration.recovery &&
           (await deps.notes.listPasskeys(user.id)).length >= PASSKEY_LIMIT
         ) {
           return c.json({ error: "passkey_limit" }, 403);
@@ -405,7 +409,11 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
       }
       const passkey = { ...verified, userId, name, createdAt: deps.now() };
       const user = await deps.notes.getUser(userId);
-      const limit = firstClaim ? 1 : user?.plan === "paid" ? PASSKEY_LIMIT : null;
+      const limit = firstClaim
+        ? 1
+        : user?.plan === "paid" && !registration.recovery
+          ? PASSKEY_LIMIT
+          : null;
       if (limit !== null) {
         if (!(await deps.notes.addPasskeyBelowLimit(passkey, limit))) {
           return c.json(

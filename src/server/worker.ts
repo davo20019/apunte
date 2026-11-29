@@ -26,6 +26,7 @@ export interface Env {
 }
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 const FAKE_CHECKOUT = /^\/api\/hosted\/fake-checkout\/([^/]+)$/;
 
 // Local runs only: these take no money and send no mail, and live as long as the process.
@@ -48,7 +49,7 @@ type Hosted =
 
 // HOSTED=1 with anything missing is an error, never a quiet fall back to self-host:
 // that would open the setup-code path on an install that was meant to sell accounts.
-function buildHosted(env: Env): Hosted {
+function buildHosted(env: Env, request: Request | null): Hosted {
   if (env.HOSTED !== "1") return { ok: true, hosted: null, fakeBilling: null };
   const appUrl = (env.APP_URL ?? "").replace(/\/+$/, "");
   const priceLabel = env.PRICE_LABEL ?? "";
@@ -61,8 +62,11 @@ function buildHosted(env: Env): Hosted {
   };
 
   // The fakes are honoured only on a local address, so a stray HOSTED_FAKE in
-  // production cannot hand out free accounts.
-  const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(appUrl);
+  // production cannot hand out free accounts. Both the configured address and the
+  // one the request actually came in on must be local; the cron run has no request.
+  const local =
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(appUrl) &&
+    (request === null || LOCAL_HOSTS.has(new URL(request.url).hostname));
   if (env.HOSTED_FAKE === "1" && local) {
     const { billing, mailer } = fakesFor(appUrl);
     return { ok: true, hosted: { ...base, billing, mailer }, fakeBilling: billing };
@@ -150,7 +154,7 @@ function fakeCheckout(request: Request, billing: FakeBilling, priceLabel: string
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const built = buildHosted(env);
+    const built = buildHosted(env, request);
     if (!built.ok) return Response.json({ error: "hosted_misconfigured" }, { status: 500 });
     if (built.hosted && built.fakeBilling) {
       const res = fakeCheckout(request, built.fakeBilling, built.hosted.priceLabel);
@@ -161,7 +165,7 @@ export default {
 
   // The cron trigger. Self-host has no trigger and nothing to do.
   async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext) {
-    const built = buildHosted(env);
+    const built = buildHosted(env, null);
     if (!built.ok || !built.hosted) return;
     const deps = depsFor(env, built.hosted);
     await runJobs(deps, deps.now());

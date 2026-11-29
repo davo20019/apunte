@@ -50,11 +50,21 @@ export class D1AccountStore implements AccountStore {
     // OR IGNORE: a taken email, customer or id leaves the table as it was.
     const res = await this.db
       .prepare(
+        // The tombstone check is part of the insert, so a deletion cannot slip in between.
         `INSERT OR IGNORE INTO users
            (id, created_at, email, plan, status, paid_until, billing_customer_id, billing_sub_id)
-         VALUES (?, ?, ?, 'paid', 'active', ?, ?, ?)`,
+         SELECT ?, ?, ?, 'paid', 'active', ?, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM deleted_accounts WHERE billing_customer_id = ?)`,
       )
-      .bind(u.id, u.now, normalizeEmail(u.email), u.paidUntil, u.customerId, u.subscriptionId)
+      .bind(
+        u.id,
+        u.now,
+        normalizeEmail(u.email),
+        u.paidUntil,
+        u.customerId,
+        u.subscriptionId,
+        u.customerId,
+      )
       .run();
     if (res.meta.changes !== 1) return null;
     return this.user("SELECT * FROM users WHERE id = ?", u.id);
@@ -68,7 +78,15 @@ export class D1AccountStore implements AccountStore {
     return this.user("SELECT * FROM users WHERE billing_customer_id = ?", customerId);
   }
 
-  async extendPaid(userId: string, paidUntil: number, subscriptionId: string): Promise<void> {
+  async extendPaid(
+    userId: string,
+    paidUntil: number,
+    subscriptionId: string,
+    now: number = Date.now(),
+  ): Promise<void> {
+    // Two things must not bring an account back: a late event for the subscription
+    // that was refunded, and an old event whose period is already over (it would
+    // also restart the 90-day deletion clock).
     await this.db
       .prepare(
         `UPDATE users
@@ -76,10 +94,13 @@ export class D1AccountStore implements AccountStore {
              billing_sub_id = ?,
              status = 'active',
              lapsed_at = NULL,
-             delete_warned_at = NULL
-         WHERE id = ? AND plan = 'paid'`,
+             delete_warned_at = NULL,
+             reversed_sub_id = NULL
+         WHERE id = ? AND plan = 'paid'
+           AND (reversed_sub_id IS NULL OR reversed_sub_id <> ?)
+           AND (status = 'active' OR ? > ?)`,
       )
-      .bind(paidUntil, paidUntil, subscriptionId, userId)
+      .bind(paidUntil, paidUntil, subscriptionId, userId, subscriptionId, paidUntil, now)
       .run();
   }
 
@@ -90,6 +111,7 @@ export class D1AccountStore implements AccountStore {
         `UPDATE users
          SET paid_until = CASE WHEN paid_until IS NULL OR paid_until > ? THEN ? ELSE paid_until END,
              lapsed_at = CASE WHEN status = 'lapsed' AND lapsed_at IS NOT NULL THEN lapsed_at ELSE ? END,
+             reversed_sub_id = COALESCE(billing_sub_id, reversed_sub_id),
              status = 'lapsed'
          WHERE id = ? AND plan = 'paid'`,
       )
@@ -100,10 +122,12 @@ export class D1AccountStore implements AccountStore {
   async markLapsed(userId: string, now: number): Promise<void> {
     await this.db
       .prepare(
+        // Checked again here: the caller's list may be stale, and the user may have renewed.
         `UPDATE users SET status = 'lapsed', lapsed_at = ?
-         WHERE id = ? AND plan = 'paid' AND status = 'active'`,
+         WHERE id = ? AND plan = 'paid' AND status = 'active'
+           AND paid_until IS NOT NULL AND paid_until + ? < ?`,
       )
-      .bind(now, userId)
+      .bind(now, userId, GRACE_MS, now)
       .run();
   }
 
@@ -153,6 +177,10 @@ export class D1AccountStore implements AccountStore {
       .bind(eventId, now)
       .run();
     return res.meta.changes === 0;
+  }
+
+  async forgetEvent(eventId: string): Promise<void> {
+    await this.db.prepare("DELETE FROM billing_events WHERE id = ?").bind(eventId).run();
   }
 
   async isDeletedCustomer(customerId: string): Promise<boolean> {

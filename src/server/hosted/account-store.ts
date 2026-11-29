@@ -23,10 +23,19 @@ export interface AccountStore {
   findUserByEmail(email: string): Promise<User | null>;
   findUserByCustomer(customerId: string): Promise<User | null>;
   // paid_until = max(old, new); status active; lapsed_at and delete_warned_at cleared.
-  extendPaid(userId: string, paidUntil: number, subscriptionId: string): Promise<void>;
+  // Does nothing for a subscription whose payment was reversed, or when a lapsed
+  // account would get a paid_until that is already over (a late, old event).
+  extendPaid(
+    userId: string,
+    paidUntil: number,
+    subscriptionId: string,
+    now?: number,
+  ): Promise<void>;
   // Refund or chargeback: status lapsed, lapsed_at = now, paid_until = min(old, now).
+  // Remembers the subscription, so a late payment event for it cannot undo this.
   lapseNow(userId: string, now: number): Promise<void>;
   // The plan ran out: status lapsed, lapsed_at = now, paid_until untouched.
+  // Does nothing unless grace is really over at `now`.
   markLapsed(userId: string, now: number): Promise<void>;
 
   putLink(tokenHash: string, link: Omit<Link, "usedAt">): Promise<void>;
@@ -37,6 +46,8 @@ export interface AccountStore {
 
   // Records the event; true if it was already recorded.
   seenEvent(eventId: string, now: number): Promise<boolean>;
+  // Takes the record back, so a retry of an event that failed half way is applied.
+  forgetEvent(eventId: string): Promise<void>;
   isDeletedCustomer(customerId: string): Promise<boolean>;
   // All rows for the user in every table; writes the tombstone if the user has a customer id.
   deleteUser(userId: string, now: number): Promise<void>;

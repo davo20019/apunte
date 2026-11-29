@@ -189,7 +189,14 @@ describe("StripeBilling webhook events", () => {
       customer: "cus_2",
       parent: { subscription_details: { subscription: "sub_2" } },
       customer_email: "basil@example.com",
-      lines: { data: [{ period: { end: 1_900_000_000 } }] },
+      lines: {
+        data: [
+          {
+            period: { end: 1_900_000_000 },
+            pricing: { price_details: { price: "price_123", product: "prod_1" } },
+          },
+        ],
+      },
     });
     const { fetch, calls } = stub(() => json({}));
     expect(await billing(fetch).parseWebhook(body, await signed(body))).toEqual({
@@ -236,6 +243,148 @@ describe("StripeBilling webhook events", () => {
       id: "evt_1",
       type: "ignored",
     });
+  });
+
+  it("rejects an event with no usable id", async () => {
+    const api = billing(stub(() => json({})).fetch);
+    for (const id of ["", "   ", undefined, null, 7]) {
+      const body = JSON.stringify({
+        id,
+        type: "charge.refunded",
+        data: { object: { customer: "cus_1" } },
+      });
+      expect(await api.parseWebhook(body, await signed(body))).toBeNull();
+    }
+  });
+
+  it("ignores an invoice.paid for another price", async () => {
+    const { fetch, calls } = stub(() => json({}));
+    for (const line of [
+      { period: { end: 1_900_000_000 }, pricing: { price_details: { price: "price_other" } } },
+      { period: { end: 1_900_000_000 }, price: { id: "price_other" } },
+    ]) {
+      const body = event("invoice.paid", {
+        id: "in_9",
+        customer: "cus_9",
+        parent: { subscription_details: { subscription: "sub_9" } },
+        customer_email: "other@example.com",
+        lines: { data: [line] },
+      });
+      expect(await billing(fetch).parseWebhook(body, await signed(body))).toEqual({
+        id: "evt_1",
+        type: "ignored",
+      });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("accepts the legacy line price shape for our price", async () => {
+    const body = event("invoice.paid", {
+      id: "in_9",
+      customer: "cus_9",
+      subscription: "sub_9",
+      customer_email: null,
+      lines: { data: [{ period: { end: 1_900_000_000 }, price: { id: "price_123" } }] },
+    });
+    const api = billing(stub(() => json({})).fetch);
+    expect(await api.parseWebhook(body, await signed(body))).toMatchObject({
+      type: "paid",
+      paidUntil: 1_900_000_000_000,
+    });
+  });
+
+  it("checks the subscription's price when the invoice lines name none", async () => {
+    const body = event("invoice.paid", {
+      id: "in_9",
+      customer: "cus_9",
+      subscription: "sub_9",
+      lines: { data: [{ period: { end: 1_900_000_000 } }] },
+    });
+    const other = stub(() =>
+      json({ id: "sub_9", items: { data: [{ price: { id: "price_other" } }] } }),
+    );
+    expect(await billing(other.fetch).parseWebhook(body, await signed(body))).toEqual({
+      id: "evt_1",
+      type: "ignored",
+    });
+    expect(other.calls).toHaveLength(1);
+    const ours = stub(() => json({ id: "sub_9", items: { data: [{ price: "price_123" }] } }));
+    expect(await billing(ours.fetch).parseWebhook(body, await signed(body))).toMatchObject({
+      type: "paid",
+      subscriptionId: "sub_9",
+      paidUntil: 1_900_000_000_000,
+    });
+  });
+
+  it("ignores a checkout that is not a subscription, or is for another price", async () => {
+    const session = {
+      id: "cs_9",
+      mode: "subscription",
+      payment_status: "paid",
+      customer: "cus_9",
+      subscription: "sub_9",
+      customer_email: "other@example.com",
+    };
+    const ours = { price: { id: "price_123" }, current_period_end: 1_900_000_000 };
+    const theirs = { price: { id: "price_other" }, current_period_end: 1_900_000_000 };
+
+    for (const mode of ["payment", "setup", undefined]) {
+      const { fetch, calls } = stub(() => json({ id: "sub_9", items: { data: [ours] } }));
+      const body = event("checkout.session.completed", { ...session, mode });
+      expect(await billing(fetch).parseWebhook(body, await signed(body))).toEqual({
+        id: "evt_1",
+        type: "ignored",
+      });
+      expect(calls).toEqual([]);
+    }
+
+    const body = event("checkout.session.completed", session);
+    const wrong = stub(() => json({ id: "sub_9", items: { data: [theirs] } }));
+    expect(await billing(wrong.fetch).parseWebhook(body, await signed(body))).toEqual({
+      id: "evt_1",
+      type: "ignored",
+    });
+    // Ours among several items is ours.
+    const mixed = stub(() => json({ id: "sub_9", items: { data: [theirs, ours] } }));
+    expect(await billing(mixed.fetch).parseWebhook(body, await signed(body))).toMatchObject({
+      type: "paid",
+      customerId: "cus_9",
+    });
+  });
+
+  it("ignores a payment with no period end", async () => {
+    const checkout = event("checkout.session.completed", {
+      id: "cs_9",
+      mode: "subscription",
+      payment_status: "paid",
+      customer: "cus_9",
+      subscription: "sub_9",
+    });
+    for (const sub of [
+      { id: "sub_9" },
+      { id: "sub_9", current_period_end: 0 },
+      { id: "sub_9", items: { data: [{ price: { id: "price_123" }, current_period_end: null }] } },
+    ]) {
+      const api = billing(stub(() => json(sub)).fetch);
+      expect(await api.parseWebhook(checkout, await signed(checkout))).toEqual({
+        id: "evt_1",
+        type: "ignored",
+      });
+    }
+    const priced = { pricing: { price_details: { price: "price_123" } } };
+    for (const lines of [[{ ...priced, period: { end: 0 } }], [priced], []]) {
+      const invoice = event("invoice.paid", {
+        id: "in_9",
+        customer: "cus_9",
+        subscription: "sub_9",
+        lines: { data: lines },
+      });
+      const api = billing(stub(() => json({ id: "sub_9" })).fetch);
+      expect(await api.parseWebhook(invoice, await signed(invoice))).toEqual({
+        id: "evt_1",
+        type: "ignored",
+      });
+    }
   });
 
   it("maps customer.subscription.deleted to ended", async () => {

@@ -137,6 +137,8 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     headers.set("Content-Type", file.contentType);
     headers.set("Content-Length", String(file.size));
     headers.set("Cache-Control", "private, max-age=31536000, immutable");
+    // Two accounts in one browser can hold different files under the same path.
+    headers.set("Vary", "Cookie");
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
     const lowerType = file.contentType.toLowerCase();
