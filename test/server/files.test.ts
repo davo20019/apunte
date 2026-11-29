@@ -92,6 +92,26 @@ describe("files storage and routes", () => {
     expect(htmlGet.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
+  it("serves SVG uploads as sandboxed attachments", async () => {
+    const { app, readToken, writeToken } = await testApp();
+    const put = await app.request(`${ORIGIN}/api/files/logo.svg`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${writeToken}`, "Content-Type": "image/svg+xml" },
+      body: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+    });
+    expect(put.status).toBe(204);
+
+    const get = await app.request(`${ORIGIN}/files/logo.svg`, {
+      headers: { Authorization: `Bearer ${readToken}` },
+    });
+    expect(get.status).toBe(200);
+    expect(get.headers.get("Content-Type")).toBe("image/svg+xml");
+    expect(get.headers.get("Content-Disposition")).toBe("attachment");
+    expect(get.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'");
+    expect(get.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(get.headers.get("Referrer-Policy")).toBe("same-origin");
+  });
+
   it("rejects files over 25 MB with 413 and invalid keys with 400", async () => {
     const { app, writeToken } = await testApp();
 

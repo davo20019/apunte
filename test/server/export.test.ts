@@ -95,4 +95,34 @@ describe("text export", () => {
     });
     expect(resCookie.status).toBe(200);
   });
+
+  it("keeps both notes when their export filenames collide", async () => {
+    const { app, deps, userId, readToken } = await testApp();
+    const ids = ["abcd1234-0000-4000-8000-000000000001", "abcd1234-0000-4000-8000-000000000002"];
+    for (const [i, id] of ids.entries()) {
+      await deps.notes.saveNote(userId, {
+        id,
+        body: `# Twin\nbody ${i}`,
+        baseVersion: 0,
+        actor: "owner",
+        path: "Shared",
+        now: 1000 + i,
+      });
+    }
+
+    const res = await app.request(`${ORIGIN}/api/export`, {
+      headers: { Authorization: `Bearer ${readToken}` },
+    });
+    expect(res.status).toBe(200);
+    const entries = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    expect(Object.keys(entries).sort()).toEqual([
+      "shared/twin-abcd1234-2.md",
+      "shared/twin-abcd1234.md",
+    ]);
+    expect(
+      Object.values(entries)
+        .map((bytes) => strFromU8(bytes))
+        .sort(),
+    ).toEqual(["# Twin\nbody 0", "# Twin\nbody 1"]);
+  });
 });

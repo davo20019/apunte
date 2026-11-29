@@ -169,6 +169,9 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
       rpId: url.hostname,
     });
     if (!verified) return c.json({ error: "verification_failed" }, 400);
+    if (await deps.notes.getPasskey(verified.id)) {
+      return c.json({ error: "already_registered" }, 409);
+    }
     const userId = sessionUserId ?? (await deps.notes.ensureOwner(deps.now()));
     await deps.notes.addPasskey({ ...verified, userId, name, createdAt: deps.now() });
     if (!sessionUserId) await startSession(c, userId);
@@ -229,9 +232,11 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
   });
   app.delete("/passkeys/:id", async (c) => {
     const { userId } = c.get("principal");
+    const id = c.req.param("id");
     const passkeys = await deps.notes.listPasskeys(userId);
+    if (!passkeys.some((p) => p.id === id)) return c.json({ error: "not_found" }, 404);
     if (passkeys.length <= 1) return c.json({ error: "last_passkey" }, 409);
-    if (!(await deps.notes.deletePasskey(userId, c.req.param("id")))) {
+    if (!(await deps.notes.deletePasskey(userId, id))) {
       return c.json({ error: "not_found" }, 404);
     }
     return c.body(null, 204);

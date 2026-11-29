@@ -25,6 +25,14 @@ export function exportFileName(note: Pick<Note, "id" | "title" | "path">): strin
   return folderSegments.length > 0 ? `${folderSegments.join("/")}/${file}` : file;
 }
 
+function uniqueName(taken: Record<string, unknown>, name: string): string {
+  if (!(name in taken)) return name;
+  const stem = name.slice(0, -".md".length);
+  let n = 2;
+  while (`${stem}-${n}.md` in taken) n++;
+  return `${stem}-${n}.md`;
+}
+
 export function exportRoutes(deps: Deps): Hono<{ Variables: { principal: Principal } }> {
   const app = new Hono<{ Variables: { principal: Principal } }>();
 
@@ -35,12 +43,13 @@ export function exportRoutes(deps: Deps): Hono<{ Variables: { principal: Princip
     do {
       const page = await deps.notes.allNotes(principal.userId, cursor, 100);
       for (const note of page.notes) {
-        files[exportFileName(note)] = strToU8(note.body);
+        files[uniqueName(files, exportFileName(note))] = strToU8(note.body);
       }
       cursor = page.nextCursor;
     } while (cursor);
 
-    const zipped = zipSync(files);
+    // Store-only: compression is the CPU cost that matters on Workers.
+    const zipped = zipSync(files, { level: 0 });
     return new Response(new Uint8Array(zipped), {
       status: 200,
       headers: {

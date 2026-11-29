@@ -234,6 +234,30 @@ describe("passkey auth", () => {
     expect(await deps.notes.getPasskey(KEY)).toBeNull();
   });
 
+  it("returns 404 for an unknown passkey even when only one exists", async () => {
+    const first = await register();
+    const headers = { Cookie: cookie(first), Origin: ORIGIN };
+    const res = await request("/passkeys/missing", "DELETE", undefined, headers);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+    expect(await deps.notes.getPasskey(KEY)).not.toBeNull();
+  });
+
+  it("rejects re-registering an already registered credential with 409", async () => {
+    const first = await register();
+    const headers = { Cookie: cookie(first), Origin: ORIGIN };
+    const { challengeId } = await options("register", headers, false);
+    const res = await request(
+      "/register/verify",
+      "POST",
+      { challengeId, name: "Again", response: {} },
+      headers,
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "already_registered" });
+    expect(await deps.notes.listPasskeys((await deps.notes.getOwnerId()) ?? "")).toHaveLength(1);
+  });
+
   it("requires a session to list or delete passkeys", async () => {
     expect((await request("/passkeys")).status).toBe(401);
     expect((await request(`/passkeys/${KEY}`, "DELETE")).status).toBe(401);

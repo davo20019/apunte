@@ -148,6 +148,20 @@ describe("auth middleware and tokens", () => {
     expect(goodOrigin.status).toBe(200);
   });
 
+  it("sets security headers on /api/* responses", async () => {
+    const { app, cookie } = await testApp();
+    const responses = [
+      await app.request(`${ORIGIN}/api/tokens`, { headers: { Cookie: cookie } }),
+      await app.request(`${ORIGIN}/api/tokens`),
+      await app.request(`${ORIGIN}/api/does-not-exist`),
+    ];
+    expect(responses.map((res) => res.status)).toEqual([200, 401, 404]);
+    for (const res of responses) {
+      expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(res.headers.get("Referrer-Policy")).toBe("same-origin");
+    }
+  });
+
   it("returns 404 JSON for unknown routes under /api/", async () => {
     const { app, cookie } = await testApp();
     const res = await app.request(`${ORIGIN}/api/does-not-exist`, {

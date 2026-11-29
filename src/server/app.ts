@@ -7,11 +7,23 @@ import { filesRoutes } from "./routes/files.js";
 import { notesRoutes } from "./routes/notes.js";
 import type { Deps, Principal } from "./types.js";
 
+const SECURITY_HEADERS = [
+  ["X-Content-Type-Options", "nosniff"],
+  ["Referrer-Policy", "same-origin"],
+] as const;
+
 export function createApp(
   deps: Deps,
   opts?: { verifier?: Verifier },
 ): Hono<{ Variables: { principal: Principal } }> {
   const app = new Hono<{ Variables: { principal: Principal } }>();
+
+  app.use("*", async (c, next) => {
+    await next();
+    for (const [name, value] of SECURITY_HEADERS) {
+      if (!c.res.headers.has(name)) c.header(name, value);
+    }
+  });
 
   app.route("/api/auth", passkeyRoutes(deps, opts?.verifier));
   app.route("/api/tokens", tokenRoutes(deps));

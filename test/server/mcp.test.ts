@@ -180,6 +180,15 @@ describe("MCP endpoint", () => {
     expect(stored?.version).toBe(2);
   });
 
+  it("update_note on a nonexistent note reports not found and creates nothing", async () => {
+    const { app, deps, userId, writeToken } = await testApp();
+    const id = crypto.randomUUID();
+    const res = await call(app, writeToken, "update_note", { id, body: "ghost", version: 1 });
+    expect(res.result?.isError).toBe(true);
+    expect(res.result?.content[0]?.text).toBe("Note not found");
+    expect(await deps.notes.getNote(userId, id)).toBeNull();
+  });
+
   it("append_to_note appends after a blank line", async () => {
     const { app, deps, userId, writeToken, writeTokenId } = await testApp();
     const created = parse<{ id: string }>(

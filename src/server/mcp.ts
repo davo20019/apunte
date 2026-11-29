@@ -115,7 +115,8 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
         now: deps.now(),
       });
       if (res.ok) return saved(res.note);
-      if (res.conflict.deletedAt !== null) return fail(NOT_FOUND);
+      // The store reports a missing note as a synthetic version-0 conflict.
+      if (res.conflict.deletedAt !== null || res.conflict.version === 0) return fail(NOT_FOUND);
       return fail(
         JSON.stringify({
           error: "conflict",
