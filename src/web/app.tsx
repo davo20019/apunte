@@ -65,7 +65,9 @@ export function App() {
 
   const refreshAfterAuth = useCallback(async () => {
     await fetchList("");
-    await resumeDrafts(api.put, () => crypto.randomUUID());
+    const cur = route.value;
+    const openId = cur.screen === "editor" ? cur.id : null;
+    await resumeDrafts(api.put, () => crypto.randomUUID(), undefined, openId);
     await fetchList("");
   }, [fetchList]);
 
@@ -94,8 +96,9 @@ export function App() {
         }
       })
       .catch(() => {
+        // Offline cold start: keep showing cached notes shell rather than forcing login.
         if (!cancelled) {
-          setAuth({ checked: true, signedIn: false, hasOwner: true });
+          setAuth({ checked: false, signedIn: false, hasOwner: true });
         }
       });
 

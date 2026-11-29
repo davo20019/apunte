@@ -2,6 +2,7 @@ import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/bro
 import { useEffect, useState } from "preact/hooks";
 import type { Scope, TokenInfo } from "../../server/types.js";
 import { ApiError, api } from "../api.js";
+import { clearCache } from "../cache.js";
 import { navigate } from "../router.js";
 
 interface SettingsProps {
@@ -123,6 +124,7 @@ export function Settings({ onSignedOut }: SettingsProps) {
     try {
       await api.logout();
     } finally {
+      await clearCache();
       onSignedOut();
     }
   }

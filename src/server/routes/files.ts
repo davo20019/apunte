@@ -115,8 +115,12 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     headers.set("Content-Length", String(file.size));
     headers.set("Cache-Control", "private, max-age=31536000, immutable");
     headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
     const lowerType = file.contentType.toLowerCase();
-    if (!lowerType.startsWith("image/") && lowerType !== "application/pdf") {
+    if (
+      lowerType === "image/svg+xml" ||
+      (!lowerType.startsWith("image/") && lowerType !== "application/pdf")
+    ) {
       headers.set("Content-Disposition", "attachment");
     }
     return new Response(file.body, { status: 200, headers });

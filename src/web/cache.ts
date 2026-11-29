@@ -55,3 +55,12 @@ export function dropCachedNote(id: string): Promise<void> {
     await set(indexKey, ids);
   });
 }
+
+export function clearCache(): Promise<void> {
+  return mutate(async () => {
+    const ids = (await get<string[]>(indexKey)) ?? [];
+    for (const id of ids) await del(noteKey(id));
+    await del(indexKey);
+    await del(listKey);
+  });
+}

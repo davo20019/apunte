@@ -3,6 +3,7 @@ import type { Note } from "../../server/types.js";
 import { ApiError, api } from "../api.js";
 import { dropCachedNote, getCachedNote, setCachedNote } from "../cache.js";
 import { clearDraft, loadDraft } from "../drafts.js";
+import { renderSafeMarkdown } from "../markdown.js";
 import { navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
 
@@ -11,46 +12,6 @@ interface EditorProps {
   onSaved: (note: Note) => void;
   onDeleted: (id: string) => void;
   onConflictCreated: (noteId: string) => void;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function isSafeUrl(href: string | null | undefined): boolean {
-  if (!href) return false;
-  const trimmed = href.trim().toLowerCase();
-  if (
-    trimmed.startsWith("javascript:") ||
-    trimmed.startsWith("vbscript:") ||
-    trimmed.startsWith("data:")
-  ) {
-    return false;
-  }
-  return true;
-}
-
-async function renderSafeMarkdown(markdown: string): Promise<string> {
-  const { Marked, Renderer } = await import("marked");
-  const renderer = new Renderer();
-  renderer.html = ({ text }) => escapeHtml(text);
-  const origLink = renderer.link.bind(renderer);
-  renderer.link = (token) => {
-    if (!isSafeUrl(token.href)) return escapeHtml(token.text);
-    return origLink(token);
-  };
-  const origImage = renderer.image.bind(renderer);
-  renderer.image = (token) => {
-    if (!isSafeUrl(token.href)) return escapeHtml(token.text);
-    return origImage(token);
-  };
-  const instance = new Marked({ renderer, gfm: true, breaks: true });
-  return await instance.parse(markdown);
 }
 
 export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProps) {

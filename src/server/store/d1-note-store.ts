@@ -524,6 +524,7 @@ export class D1NoteStore implements NoteStore {
       .prepare("DELETE FROM challenges WHERE id = ? RETURNING challenge, expires_at")
       .bind(id)
       .first<{ challenge: string; expires_at: number }>();
+    await this.db.prepare("DELETE FROM challenges WHERE expires_at <= ?").bind(now).run();
     if (!row || row.expires_at <= now) return null;
     return row.challenge;
   }

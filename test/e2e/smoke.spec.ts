@@ -1,0 +1,70 @@
+import { expect, test } from "@playwright/test";
+
+test("full user flow with passkey, notes, search, offline retry, and re-login", async ({
+  page,
+  context,
+}) => {
+  // Attach a CDP virtual WebAuthn authenticator so passkeys work end-to-end.
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+
+  // 1. Open /setup?code=test-setup, register a passkey, land on the empty list.
+  await page.goto("/setup?code=test-setup");
+  await expect(page.getByLabel("Setup code")).toHaveValue("test-setup");
+  await page.getByRole("button", { name: "Create passkey" }).click();
+  await expect(page.getByText("No notes yet.")).toBeVisible();
+
+  // 2. Tap +, type "# Hello\nworld", see "Saved".
+  await page.getByRole("button", { name: "New note" }).click();
+  const editor = page.getByLabel("Note content");
+  await expect(editor).toBeVisible();
+  await editor.fill("# Hello\nworld");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+
+  // 3. Go back, see "Hello" in the list.
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
+
+  // 4. Reload, "Hello" is still there.
+  await page.reload();
+  await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
+
+  // 5. Search "wor" -> see "Hello"; search "zzz" -> see none.
+  const search = page.getByLabel("Search notes");
+  await search.fill("wor");
+  await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
+  await search.fill("zzz");
+  await expect(page.getByText("No matching notes.")).toBeVisible();
+  await search.fill("");
+  await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
+
+  // 6. Open the note, go offline, type more, see "Not saved — retrying", go online, see "Saved".
+  await page.locator(".note-row", { hasText: "Hello" }).click();
+  await expect(editor).toHaveValue("# Hello\nworld");
+
+  await context.setOffline(true);
+  await editor.fill("# Hello\nworld\noffline line");
+  await expect(page.getByText("Not saved — retrying")).toBeVisible({ timeout: 5000 });
+
+  await context.setOffline(false);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 10_000 });
+
+  // 7. Sign out, then sign in again with the passkey.
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in with passkey" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Sign in with passkey" }).click();
+  await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
+});

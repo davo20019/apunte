@@ -22,6 +22,7 @@ export function createApp(
   app.route("/mcp", mcpRoutes(deps));
 
   app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
+  app.onError((_err, c) => c.json({ error: "internal_error" }, 500));
 
   return app;
 }

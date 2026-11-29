@@ -40,6 +40,14 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       return c.json({ error: "invalid_id" }, 400);
     }
 
+    const clHeader = c.req.header("Content-Length");
+    if (clHeader !== undefined) {
+      const cl = Number(clHeader);
+      if (Number.isFinite(cl) && cl > MAX_NOTE_BYTES * 2) {
+        return c.json({ error: "too_large" }, 413);
+      }
+    }
+
     let raw: unknown;
     try {
       raw = await c.req.json();

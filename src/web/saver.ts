@@ -123,8 +123,10 @@ export async function resumeDrafts(
   put: typeof api.put,
   newId: () => string,
   onConflict?: (copy: { id: string; title: string }, server: Note) => void,
+  skipId?: string | null,
 ): Promise<void> {
   for (const draft of listDrafts()) {
+    if (skipId && draft.id === skipId) continue;
     try {
       const result = await put(draft.id, draft.body, draft.baseVersion);
       if (result.ok) {
