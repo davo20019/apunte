@@ -10,9 +10,10 @@ import {
   withAncestors,
   writeOpen,
 } from "../folder-tree.js";
-import { IconChevron, IconFolder, IconTrash } from "../icons.js";
+import { IconChevron, IconFolder, IconSearch, IconTrash } from "../icons.js";
 import { listFolder, listHref, navigate } from "../router.js";
 import { HomeHeader } from "./HomeHeader.js";
+import { focusSearchNext } from "./List.js";
 
 function storage(): Storage | undefined {
   try {
@@ -77,7 +78,14 @@ function useTrashCount(): number | null {
   return count;
 }
 
-export function Folders({ lapsed }: { lapsed?: boolean }) {
+export function Folders({
+  lapsed,
+  onSearch,
+}: {
+  lapsed?: boolean;
+  /** Shows the search field; tapping it switches to All notes, where search runs. */
+  onSearch?: boolean;
+}) {
   const { folders, fresh } = useFolderList();
   const trashCount = useTrashCount();
   const tree = useMemo(() => (folders ? buildFolderTree(folders) : []), [folders]);
@@ -114,7 +122,26 @@ export function Folders({ lapsed }: { lapsed?: boolean }) {
 
   return (
     <aside class="pane-list" aria-label="Apuntes">
-      <HomeHeader segment="folders" lapsed={lapsed} />
+      <HomeHeader segment="folders" lapsed={lapsed}>
+        {onSearch && (
+          <div class="search-wrap">
+            <IconSearch class="search-icon" />
+            <input
+              class="search-input"
+              type="search"
+              placeholder="Search"
+              aria-label="Search notes"
+              value=""
+              readOnly
+              // Search covers every note: tapping here moves to All notes, where the typing goes.
+              onFocus={() => {
+                focusSearchNext.value = true;
+                navigate("/");
+              }}
+            />
+          </div>
+        )}
+      </HomeHeader>
       <div class="folders-screen">
         {rows.length > 0 ? (
           <ul class="settings-card folder-group">

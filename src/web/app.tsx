@@ -422,7 +422,7 @@ export function App() {
     <div class="shell" data-view={viewMode}>
       {current.screen === "folders" ? (
         FoldersView ? (
-          <FoldersView lapsed={lapsed} />
+          <FoldersView lapsed={lapsed} onSearch />
         ) : (
           <aside class="pane-list" aria-label="Apuntes">
             <HomeHeader segment="folders" lapsed={lapsed} />

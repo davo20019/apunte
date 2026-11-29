@@ -139,6 +139,9 @@ function formatRelativeTime(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** Set by the Folders screen's search field: focus search when the list shows. */
+export const focusSearchNext = { value: false };
+
 export function List({
   notes,
   folder,
@@ -153,6 +156,15 @@ export function List({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    if (!focusSearchNext.value) return;
+    focusSearchNext.value = false;
+    const input = searchRef.current;
+    if (!input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, []);
 
   useEffect(() => {
     const el = sentinelRef.current;
