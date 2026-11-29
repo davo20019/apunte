@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Verifier } from "../auth/passkeys.js";
 import type { Deps, Principal } from "../types.js";
 import { billingRoutes } from "./billing-routes.js";
+import { recoveryRoutes } from "./recovery.js";
 import { signupRoutes } from "./signup.js";
 
 // Everything that exists only when the install sells accounts. Mounted at
@@ -13,5 +14,6 @@ export function hostedRoutes(
   const app = new Hono<{ Variables: { principal: Principal } }>();
   app.route("/", signupRoutes(deps));
   app.route("/", billingRoutes(deps));
+  app.route("/", recoveryRoutes(deps));
   return app;
 }
