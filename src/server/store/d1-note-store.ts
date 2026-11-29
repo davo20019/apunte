@@ -207,13 +207,16 @@ function absentNote(userId: string, input: SaveNoteInput): Note {
 export class D1NoteStore implements NoteStore {
   constructor(private readonly db: D1Database) {}
 
-  async ensureOwner(now: number, email?: string): Promise<string> {
+  async ensureOwner(now: number, email?: string, onlyIfMissing = false): Promise<string> {
     const existing = await this.getOwnerId();
-    if (existing) return existing;
+    if (existing) {
+      if (onlyIfMissing) throw new Error("owner_exists");
+      return existing;
+    }
     const id = crypto.randomUUID();
     const normalized = email === undefined ? null : email.trim().toLowerCase();
     // One statement, so two first-time callers cannot both create an owner.
-    await this.db
+    const result = await this.db
       .prepare(
         `INSERT INTO users (id, created_at, email, plan, status)
          SELECT ?, ?, ?, 'owner', 'active'
@@ -221,6 +224,7 @@ export class D1NoteStore implements NoteStore {
       )
       .bind(id, now, normalized)
       .run();
+    if (onlyIfMissing && result.meta.changes !== 1) throw new Error("owner_exists");
     return (await this.getOwnerId()) ?? id;
   }
 
@@ -539,6 +543,18 @@ export class D1NoteStore implements NoteStore {
       )
       .bind(p.id, p.userId, p.publicKey, p.counter, p.name, p.createdAt)
       .run();
+  }
+
+  async addPasskeyBelowLimit(p: Passkey, limit: number): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `INSERT INTO passkeys (id, user_id, public_key, counter, name, created_at)
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM passkeys WHERE user_id = ?) < ?`,
+      )
+      .bind(p.id, p.userId, p.publicKey, p.counter, p.name, p.createdAt, p.userId, limit)
+      .run();
+    return result.meta.changes === 1;
   }
 
   async getPasskey(id: string): Promise<Passkey | null> {

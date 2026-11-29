@@ -1,3 +1,4 @@
+import type { Verifier } from "../../src/server/auth/passkeys.js";
 import type { AccountStore } from "../../src/server/hosted/account-store.js";
 import { D1AccountStore } from "../../src/server/hosted/d1-account-store.js";
 import { FakeBilling } from "../../src/server/hosted/fake-billing.js";
@@ -9,7 +10,7 @@ export const OWNER_EMAIL = "owner@test.dev";
 
 // The app in hosted mode, with fake billing and mail and a clock the test can move.
 // Pass `now` to drive time yourself; `clock` is then unused.
-export async function hostedTestApp(opts?: { now?: () => number }): Promise<
+export async function hostedTestApp(opts?: { now?: () => number; verifier?: Verifier }): Promise<
   Awaited<ReturnType<typeof testApp>> & {
     billing: FakeBilling;
     mailer: MemoryMailer;
@@ -25,6 +26,7 @@ export async function hostedTestApp(opts?: { now?: () => number }): Promise<
   const base = await testApp({
     now: opts?.now ?? (() => clock.now),
     ownerEmail: OWNER_EMAIL,
+    verifier: opts?.verifier,
     hosted: (db) => {
       accounts = new D1AccountStore(db);
       return {

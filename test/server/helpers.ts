@@ -1,6 +1,7 @@
 import { applyD1Migrations, env, reset } from "cloudflare:test";
 import type { Hono } from "hono";
 import { createApp } from "../../src/server/app.js";
+import type { Verifier } from "../../src/server/auth/passkeys.js";
 import { hashToken, newToken } from "../../src/server/auth/tokens.js";
 import { D1NoteStore } from "../../src/server/store/d1-note-store.js";
 import { R2FileStore } from "../../src/server/store/r2-file-store.js";
@@ -14,6 +15,7 @@ export async function freshDb(): Promise<D1Database> {
 
 export async function testApp(opts?: {
   setupCode?: string | null;
+  verifier?: Verifier;
   now?: () => number;
   ownerEmail?: string;
   hosted?: (db: D1Database) => HostedDeps;
@@ -66,7 +68,7 @@ export async function testApp(opts?: {
     hosted: opts?.hosted ? opts.hosted(db) : null,
   };
 
-  const app = createApp(deps);
+  const app = createApp(deps, { verifier: opts?.verifier });
   return {
     app,
     deps,

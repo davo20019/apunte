@@ -11,7 +11,8 @@ import type {
 
 export interface NoteStore {
   // New owner rows get plan "owner", status "active"; email is stored trimmed and lowercased.
-  ensureOwner(now: number, email?: string): Promise<string>;
+  // onlyIfMissing throws owner_exists if another setup has already created the owner.
+  ensureOwner(now: number, email?: string, onlyIfMissing?: boolean): Promise<string>;
   getOwnerId(): Promise<string | null>;
   getUser(userId: string): Promise<User | null>;
   // Atomic; never below 0; returns the new total.
@@ -34,6 +35,8 @@ export interface NoteStore {
   ): Promise<{ notes: Note[]; nextCursor: string | null }>;
 
   addPasskey(p: Passkey): Promise<void>;
+  // Atomic count check and insert, including the first-claim case (limit = 1).
+  addPasskeyBelowLimit(p: Passkey, limit: number): Promise<boolean>;
   getPasskey(id: string): Promise<Passkey | null>;
   listPasskeys(userId: string): Promise<Passkey[]>;
   setPasskeyCounter(id: string, counter: number): Promise<void>;

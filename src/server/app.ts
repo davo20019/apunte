@@ -36,7 +36,7 @@ export function createApp(
   app.route("/mcp", mcpRoutes(deps));
 
   // Self-host leaves hosted null and none of this exists.
-  if (deps.hosted) app.route("/api/hosted", hostedRoutes(deps));
+  if (deps.hosted) app.route("/api/hosted", hostedRoutes(deps, opts?.verifier));
 
   app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
   app.onError((_err, c) => c.json({ error: "internal_error" }, 500));

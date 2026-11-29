@@ -32,3 +32,10 @@ export function readSecretCookie(c: Context, name: string): string | null {
 export function clearSecretCookie(c: Context, name: string): void {
   setCookie(c, name, "", { ...cookieOptions, maxAge: 0 });
 }
+
+// Shared by setup, checkout and recovery.
+export function normalizeEmail(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const email = raw.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email) ? email : null;
+}

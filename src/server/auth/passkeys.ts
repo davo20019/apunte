@@ -8,7 +8,15 @@ import {
 } from "@simplewebauthn/server";
 import { type Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import { accountState } from "../account.js";
+import { accountState, PASSKEY_LIMIT } from "../account.js";
+import {
+  CLAIM_COOKIE,
+  clearSecretCookie,
+  hashSecret,
+  normalizeEmail,
+  readSecretCookie,
+} from "../hosted/links.js";
+import { allow } from "../hosted/rate-limit.js";
 import type { Deps, Passkey, Principal } from "../types.js";
 import {
   checkOrigin,
@@ -36,7 +44,7 @@ export interface Verifier {
   }): Promise<{ newCounter: number } | null>;
 }
 
-const defaultVerifier: Verifier = {
+export const defaultVerifier: Verifier = {
   async verifyRegistration({ response, challenge, origin, rpId }) {
     try {
       const result = await verifyRegistrationResponse({
@@ -139,11 +147,52 @@ function hasForeignOrigin(c: Context): boolean {
   return origin !== new URL(c.req.url).origin;
 }
 
+export function clearSessionCookie(c: Context): void {
+  setCookie(c, SESSION_COOKIE_NAME, "", { ...cookieOptions, maxAge: 0 });
+}
+
+export async function verifyUserAssertion(
+  deps: Deps,
+  verifier: Verifier,
+  c: Context,
+  userId: string,
+  body: Record<string, unknown>,
+): Promise<boolean> {
+  const challenge =
+    typeof body.challengeId === "string"
+      ? await deps.notes.takeChallenge(body.challengeId, deps.now())
+      : null;
+  if (!challenge) return false;
+  const response = body.response;
+  const id = response && typeof response === "object" && "id" in response ? response.id : null;
+  const passkey = typeof id === "string" ? await deps.notes.getPasskey(id) : null;
+  if (!passkey || passkey.userId !== userId) return false;
+  const url = new URL(c.req.url);
+  const verified = await verifier.verifyAuthentication({
+    response,
+    challenge,
+    origin: url.origin,
+    rpId: url.hostname,
+    passkey,
+  });
+  if (!verified) return false;
+  await deps.notes.setPasskeyCounter(passkey.id, verified.newCounter);
+  return true;
+}
+
 export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) {
   const app = new Hono<{
     Variables: {
       principal: Principal;
-      registration: { body: Record<string, unknown>; name: string; userId: string | null };
+      registration: {
+        body: Record<string, unknown>;
+        name: string;
+        userId: string | null;
+        email?: string;
+        claimHash?: string;
+        recovery?: boolean;
+        setup?: boolean;
+      };
     };
   }>();
 
@@ -212,6 +261,75 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     }
     const body = parsed.data;
     const session = await resolveSession(c, deps);
+    if (deps.hosted) {
+      if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100) {
+        return c.json({ error: "invalid_name" }, 400);
+      }
+      const registration: {
+        body: Record<string, unknown>;
+        name: string;
+        userId: string | null;
+        email?: string;
+        claimHash?: string;
+        recovery?: boolean;
+        setup?: boolean;
+      } = { body, name: body.name.trim(), userId: null };
+      if (session) {
+        if (!checkOrigin(c)) return c.json({ error: "bad_origin" }, 403);
+        registration.userId = session.userId;
+      } else {
+        const secret = readSecretCookie(c, CLAIM_COOKIE);
+        if (secret !== null) {
+          if (!checkOrigin(c)) return c.json({ error: "bad_origin" }, 403);
+          const claimHash = await hashSecret(secret);
+          const link = await deps.hosted.accounts.getLink(claimHash);
+          if (
+            !link ||
+            link.usedAt !== null ||
+            link.expiresAt <= deps.now() ||
+            (link.kind !== "claim" && link.kind !== "recover") ||
+            link.userId === null
+          ) {
+            return c.json({ error: "invalid_link" }, 400);
+          }
+          registration.userId = link.userId;
+          registration.claimHash = claimHash;
+          registration.recovery = link.kind === "recover" || link.ref === "recover";
+          if (!registration.recovery && (await deps.notes.listPasskeys(link.userId)).length > 0) {
+            return c.json({ error: "already_claimed" }, 409);
+          }
+        } else {
+          if (
+            (await deps.notes.getOwnerId()) !== null ||
+            !(await validSetupCode(deps.setupCode, body.setupCode))
+          ) {
+            return c.json({ error: "forbidden" }, 403);
+          }
+          const email = normalizeEmail(body.email);
+          if (!email) return c.json({ error: "invalid_email" }, 400);
+          registration.email = email;
+          registration.setup = true;
+        }
+      }
+      if (registration.userId) {
+        const user = await deps.notes.getUser(registration.userId);
+        if (!user)
+          return c.json(
+            { error: registration.claimHash ? "invalid_link" : "forbidden" },
+            registration.claimHash ? 400 : 403,
+          );
+        registration.email = user.email ?? undefined;
+        if (
+          user.plan === "paid" &&
+          (await deps.notes.listPasskeys(user.id)).length >= PASSKEY_LIMIT
+        ) {
+          return c.json({ error: "passkey_limit" }, 403);
+        }
+      }
+      c.set("registration", registration);
+      await next();
+      return;
+    }
     const setup = await validSetupCode(deps.setupCode, body.setupCode);
     if (!session && !setup) return c.json({ error: "forbidden" }, 403);
     if (session && !setup && !checkOrigin(c)) return c.json({ error: "bad_origin" }, 403);
@@ -224,14 +342,16 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
 
   app.post("/register/options", async (c) => {
     // A signed-in user is told about their own passkeys only, never the owner's.
-    const target = c.get("registration").userId ?? (await deps.notes.getOwnerId());
+    const target =
+      c.get("registration").userId ?? (deps.hosted ? null : await deps.notes.getOwnerId());
     const passkeys = target ? await deps.notes.listPasskeys(target) : [];
     const options = await generateRegistrationOptions({
       rpName: "Apunte",
       rpID: new URL(c.req.url).hostname,
-      userName: "owner",
+      userName: deps.hosted ? (c.get("registration").email ?? "owner") : "owner",
       authenticatorSelection: {
-        residentKey: "preferred",
+        residentKey: deps.hosted ? "required" : "preferred",
+        ...(deps.hosted ? { requireResidentKey: true } : {}),
         userVerification: "required",
       },
       excludeCredentials: passkeys.map(({ id }) => ({ id })),
@@ -257,6 +377,49 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     if (await deps.notes.getPasskey(verified.id)) {
       return c.json({ error: "already_registered" }, 409);
     }
+    if (deps.hosted) {
+      const registration = c.get("registration");
+      let userId = sessionUserId;
+      if (registration.setup) {
+        if ((await deps.notes.getOwnerId()) !== null) return c.json({ error: "forbidden" }, 403);
+        try {
+          userId = await deps.notes.ensureOwner(deps.now(), registration.email, true);
+        } catch (error) {
+          if (error instanceof Error && error.message === "owner_exists")
+            return c.json({ error: "forbidden" }, 403);
+          if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message))
+            return c.json({ error: "account_exists" }, 409);
+          throw error;
+        }
+      }
+      if (!userId) return c.json({ error: "forbidden" }, 403);
+      const firstClaim = registration.claimHash && !registration.recovery;
+      if (firstClaim && (await deps.notes.listPasskeys(userId)).length > 0) {
+        return c.json({ error: "already_claimed" }, 409);
+      }
+      if (
+        registration.claimHash &&
+        !(await deps.hosted.accounts.useLink(registration.claimHash, deps.now()))
+      ) {
+        return c.json({ error: "invalid_link" }, 400);
+      }
+      const passkey = { ...verified, userId, name, createdAt: deps.now() };
+      const user = await deps.notes.getUser(userId);
+      const limit = firstClaim ? 1 : user?.plan === "paid" ? PASSKEY_LIMIT : null;
+      if (limit !== null) {
+        if (!(await deps.notes.addPasskeyBelowLimit(passkey, limit))) {
+          return c.json(
+            { error: firstClaim ? "already_claimed" : "passkey_limit" },
+            firstClaim ? 409 : 403,
+          );
+        }
+      } else {
+        await deps.notes.addPasskey(passkey);
+      }
+      if (registration.claimHash) clearSecretCookie(c, CLAIM_COOKIE);
+      if (registration.claimHash || registration.setup) await startSession(c, userId);
+      return c.json({ ok: true, id: verified.id });
+    }
     const userId = sessionUserId ?? (await deps.notes.ensureOwner(deps.now()));
     await deps.notes.addPasskey({ ...verified, userId, name, createdAt: deps.now() });
     if (!sessionUserId) await startSession(c, userId);
@@ -264,17 +427,29 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
   });
 
   app.post("/login/options", async (c) => {
-    const owner = await deps.notes.getOwnerId();
+    const owner = deps.hosted ? null : await deps.notes.getOwnerId();
     const passkeys = owner ? await deps.notes.listPasskeys(owner) : [];
     const options = await generateAuthenticationOptions({
       rpID: new URL(c.req.url).hostname,
       userVerification: "required",
-      allowCredentials: passkeys.map(({ id }) => ({ id })),
+      ...(deps.hosted ? {} : { allowCredentials: passkeys.map(({ id }) => ({ id })) }),
     });
     return c.json({ challengeId: await storeChallenge(options.challenge), options });
   });
 
   app.post("/login/verify", async (c) => {
+    if (
+      deps.hosted &&
+      !(await allow(
+        deps.hosted.accounts,
+        `login:${deps.hosted.clientIp(c.req.raw)}`,
+        10,
+        60,
+        deps.now(),
+      ))
+    ) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
     const parsed = await readBody(c);
     if (!parsed.ok) {
       return c.json(
@@ -311,7 +486,7 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     if (session && !checkOrigin(c)) return c.json({ error: "bad_origin" }, 403);
     const id = getCookie(c, SESSION_COOKIE_NAME);
     if (id) await deps.notes.deleteSession(await hashToken(id));
-    setCookie(c, SESSION_COOKIE_NAME, "", { ...cookieOptions, maxAge: 0 });
+    clearSessionCookie(c);
     return c.body(null, 204);
   });
 
