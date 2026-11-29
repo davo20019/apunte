@@ -209,6 +209,32 @@ describe("uploading a plan", () => {
     expect(full.notes).toEqual([]);
   });
 
+  it("skips what the account already has without sending it", async () => {
+    const first = fakeTarget({});
+    await runImport(await plans(), first.target);
+    const again = fakeTarget({});
+    const out = await runImport(await plans(), {
+      ...again.target,
+      existing: async () => ({ notes: new Set(first.notes), files: new Set(first.files) }),
+    });
+    expect(out).toMatchObject({ stopped: null, imported: 0, existing: 11, notesDone: 11 });
+    expect(out.filesDone).toBe(out.filesTotal);
+    expect(again.notes).toEqual([]);
+    expect(again.files).toEqual([]);
+  });
+
+  it("sends everything when the account's lists can't be read", async () => {
+    const { target, notes } = fakeTarget({});
+    const out = await runImport(await plans(), {
+      ...target,
+      existing: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    expect(out).toMatchObject({ stopped: null, imported: 11 });
+    expect(notes).toHaveLength(11);
+  });
+
   it("retries a dropped connection before stopping", async () => {
     let tries = 0;
     const { target, notes } = fakeTarget({

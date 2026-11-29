@@ -60,6 +60,11 @@ export interface ImportTarget {
     },
   ): Promise<"created" | "exists">;
   putFile(key: string, data: Uint8Array, contentType: string): Promise<void>;
+  /**
+   * What the account already has, so a second run skips it without sending anything. Note ids
+   * and file keys come from the content, so the same export maps to the same ones every time.
+   */
+  existing?(): Promise<{ notes: Set<string>; files: Set<string> }>;
 }
 
 export type StopReason = "plan_ended" | "note_limit" | "storage_full" | "network";
@@ -169,9 +174,17 @@ export async function runImport(
   const report = () => onProgress({ ...progress, failed: [...progress.failed] });
   report();
 
+  // Optional: if the lists can't be read, every item is still sent and the server sorts it out.
+  const have = await target.existing?.().catch(() => null);
+
   try {
     for (const { source, plan } of plans) {
       await pool(plan.files, async (file) => {
+        if (have?.files.has(file.key)) {
+          progress.filesDone++;
+          report();
+          return;
+        }
         try {
           await withRetry(() => target.putFile(file.key, file.data, file.contentType), retryDelays);
         } catch (error) {
@@ -186,6 +199,12 @@ export async function runImport(
         report();
       });
       await pool(plan.notes, async (note) => {
+        if (have?.notes.has(note.id)) {
+          progress.existing++;
+          progress.notesDone++;
+          report();
+          return;
+        }
         try {
           const outcome = await withRetry(
             () =>

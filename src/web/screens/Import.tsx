@@ -35,6 +35,24 @@ function progressText(p: ImportProgress): string {
   return `Imported ${p.notesDone} of ${p.notesTotal} notes`;
 }
 
+/** Every note id and file key already in the account. */
+async function existingItems(): Promise<{ notes: Set<string>; files: Set<string> }> {
+  const notes = new Set<string>();
+  const files = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await api.list(undefined, cursor);
+    for (const n of page.notes) notes.add(n.id);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  do {
+    const page = await api.listFiles(cursor);
+    for (const key of page.keys) files.add(key);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return { notes, files };
+}
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function Import({ onImported }: { onImported: () => void }) {
@@ -77,7 +95,7 @@ export function Import({ onImported }: { onImported: () => void }) {
     try {
       const outcome = await runImport(
         plans,
-        { putNote: api.importNote, putFile: api.putFile },
+        { putNote: api.importNote, putFile: api.putFile, existing: existingItems },
         (progress) => setState({ kind: "running", progress }),
       );
       setState({ kind: "done", outcome });
