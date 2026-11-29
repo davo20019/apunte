@@ -45,3 +45,75 @@ describe("markdown preview sanitization", () => {
     expect(typeof html).toBe("string");
   });
 });
+
+describe("markdown source lines", () => {
+  const lines = (html: string) =>
+    Array.from(html.matchAll(/<(\w+) data-line="(\d+)"/g), (m) => `${m[1]}:${m[2]}`);
+
+  it("marks each block with the line it starts on", async () => {
+    const md = [
+      "# Title", // 0
+      "",
+      "Para one", // 2
+      "still one",
+      "",
+      "- a", // 5
+      "- b", // 6
+      "  - nested", // 7
+      "- [ ] task", // 8
+      "",
+      "> quote", // 10
+      "> more",
+      ">",
+      "> second", // 13
+      "",
+      "```js", // 15
+      "code",
+      "",
+      "more",
+      "```",
+      "",
+      "---", // 21
+      "",
+      "1. one", // 23
+      "",
+      "2. two", // 25
+      "",
+      "| a | b |", // 27
+      "|---|---|",
+      "| 1 | 2 |",
+    ].join("\n");
+    const html = await renderSafeMarkdown(md, { tasks: true });
+    expect(lines(html)).toEqual([
+      "h1:0",
+      "p:2",
+      "li:5",
+      "li:6",
+      "li:7",
+      "li:8",
+      "blockquote:10",
+      "p:10",
+      "p:13",
+      "pre:15",
+      "hr:21",
+      "li:23",
+      "p:23",
+      "li:25",
+      "p:25",
+      "table:27",
+    ]);
+    expect(html).toContain(
+      '<li data-line="8"><label class="task-box"><input type="checkbox" data-task="0">',
+    );
+  });
+
+  it("counts Windows line endings and leading blank lines", async () => {
+    const html = await renderSafeMarkdown("\r\n\r\nFirst\r\n\r\nSecond");
+    expect(lines(html)).toEqual(["p:2", "p:4"]);
+  });
+
+  it("marks read-only checklists too", async () => {
+    const html = await renderSafeMarkdown("- [x] done\n- [ ] not yet");
+    expect(lines(html)).toEqual(["li:0", "li:1"]);
+  });
+});
