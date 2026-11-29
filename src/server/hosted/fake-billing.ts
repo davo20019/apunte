@@ -14,6 +14,12 @@ export class FakeBilling implements Billing {
   cancelled: string[] = [];
   private counter = 0;
 
+  // checkoutUrl: where a local run sends the browser to "pay".
+  constructor(
+    private readonly checkoutUrl: (id: string) => string = (id) =>
+      `https://billing.test/checkout/${id}`,
+  ) {}
+
   async createCheckout(a: {
     email?: string;
     customerId?: string;
@@ -23,7 +29,7 @@ export class FakeBilling implements Billing {
   }): Promise<{ id: string; url: string }> {
     this.counter += 1;
     const id = `cs_fake_${this.counter}`;
-    const url = `https://billing.test/checkout/${id}`;
+    const url = this.checkoutUrl(id);
     this.checkouts.set(id, {
       paid: false,
       email: a.email ?? "",
