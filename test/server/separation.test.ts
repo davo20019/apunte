@@ -2,6 +2,8 @@ import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { hashToken, newToken } from "../../src/server/auth/tokens.js";
 import { addUser, testApp } from "./helpers.js";
+import { cookieFrom, hostedWorld, YEAR } from "./hosted-flow.js";
+import { HOSTED_APP_URL } from "./hosted-helpers.js";
 
 // Every route the app registers, and how this file covers it. The first test
 // fails when a route exists that is not named here: add it, then add its checks.
@@ -40,6 +42,23 @@ const ROUTES: Record<string, "notes" | "files" | "settings" | "public" | "guard"
   "GET /files/*": "files",
   "ALL /mcp": "notes",
   "ALL /api/*": "guard",
+};
+
+// What hosted mode adds on top. Same rule: a route missing here fails the inventory.
+//   account   - acts on the signed-in user's own account and billing, session only
+//   public    - no session; works from a secret in a cookie, a link or a signature
+const HOSTED_ROUTES: Record<string, "account" | "public" | "guard"> = {
+  "POST /api/hosted/checkout": "public",
+  "POST /api/hosted/welcome": "public",
+  "POST /api/hosted/claim": "public",
+  "POST /api/hosted/webhook": "public",
+  "POST /api/hosted/recover": "public",
+  "ALL /api/hosted/renew": "guard",
+  "POST /api/hosted/renew": "account",
+  "ALL /api/hosted/portal": "guard",
+  "POST /api/hosted/portal": "account",
+  "ALL /api/hosted/delete-account": "guard",
+  "POST /api/hosted/delete-account": "account",
 };
 
 // Every MCP tool in mcp.ts.
@@ -209,6 +228,17 @@ describe("inventory", () => {
     const { app } = await testApp();
     const actual = [...new Set(app.routes.map((r) => `${r.method} ${r.path}`))].sort();
     expect(actual).toEqual(Object.keys(ROUTES).sort());
+  });
+
+  it("names every route hosted mode adds", async () => {
+    const { app } = await hostedWorld();
+    const actual = [...new Set(app.routes.map((r) => `${r.method} ${r.path}`))].sort();
+    expect(actual).toEqual([...Object.keys(ROUTES), ...Object.keys(HOSTED_ROUTES)].sort());
+    // Self-host has none of them.
+    const selfHost = await testApp();
+    expect(selfHost.app.routes.some((r) => r.path.startsWith("/api/hosted"))).toBe(false);
+    const res = await selfHost.app.request(`${ORIGIN}/api/hosted/checkout`, { method: "POST" });
+    expect(res.status).toBe(404);
   });
 
   it("names every MCP tool", async () => {
@@ -496,5 +526,171 @@ describe("the other way round", () => {
     const hashB = await hashToken(w.b.cookie.split("=")[1] ?? "");
     expect(await w.deps.notes.getSession(hashA, w.deps.now())).toEqual({ userId: w.a.userId });
     expect(await w.deps.notes.getSession(hashB, w.deps.now())).toEqual({ userId: w.b.userId });
+  });
+});
+
+describe("hosted: user B cannot reach user A's account or billing", () => {
+  const H = HOSTED_APP_URL;
+
+  async function hostedPair() {
+    const w = await hostedWorld();
+    const a = await w.paidUser("a");
+    const b = await w.paidUser("b");
+    const keyA = await w.addKey(a.user.id);
+    const keyB = await w.addKey(b.user.id);
+    const now = w.deps.now();
+    await w.deps.notes.saveNote(a.user.id, {
+      id: NOTE_A,
+      body: BODY_A,
+      baseVersion: 0,
+      actor: "owner",
+      now,
+    });
+    const stored = await w.deps.files.put(
+      a.user.id,
+      FILE_A,
+      new TextEncoder().encode(FILE_A_TEXT).buffer,
+      "text/plain",
+    );
+    await w.deps.notes.addBytes(a.user.id, stored.size);
+    const token = newToken();
+    await w.deps.notes.createToken({
+      id: "token-a",
+      userId: a.user.id,
+      name: "A",
+      hash: await token.hash,
+      scope: "write",
+      now,
+    });
+
+    async function snapshotA() {
+      const file = await w.deps.files.get(a.user.id, FILE_A);
+      return {
+        user: await w.deps.notes.getUser(a.user.id),
+        note: await w.deps.notes.getNoteAny(a.user.id, NOTE_A),
+        file: file ? await new Response(file.body).text() : null,
+        tokens: (await w.deps.notes.listTokens(a.user.id)).map((t) => [t.id, t.revokedAt]),
+        passkeys: (await w.deps.notes.listPasskeys(a.user.id)).map((p) => p.id),
+        session: await w.deps.notes.getSession(
+          await hashToken(a.cookie.split("=")[1] ?? ""),
+          w.deps.now(),
+        ),
+        tombstone: await w.accounts.isDeletedCustomer("cus_a"),
+      };
+    }
+    const before = await snapshotA();
+    expect(before.note?.body).toBe(BODY_A);
+    expect(before.session).toEqual({ userId: a.user.id });
+    // What B would send to point a request at A.
+    const aim = { userId: a.user.id, customerId: "cus_a", email: "a@test.dev" };
+    return {
+      w,
+      a: { ...a, key: keyA },
+      b: { ...b, key: keyB },
+      aim,
+      async expectAUnchanged() {
+        expect(await snapshotA()).toEqual(before);
+      },
+    };
+  }
+
+  it("renew: B's checkout is for B, whatever the body names", async () => {
+    const { w, a, b, aim, expectAUnchanged } = await hostedPair();
+    const res = await w.post("/api/hosted/renew", aim, { cookie: b.cookie });
+    expect(res.status).toBe(200);
+    const { url } = (await res.json()) as { url: string };
+    expect(url).not.toContain("cus_a");
+    const checkouts = [...w.billing.checkouts.values()];
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0]).toMatchObject({ userId: b.user.id, customerId: "cus_b" });
+
+    // Paid and brought back by B, it extends B and only B.
+    const id = url.split("/").pop() ?? "";
+    w.billing.pay(id, {
+      customerId: "cus_b",
+      subscriptionId: "sub_b2",
+      paidUntil: w.deps.now() + 3 * YEAR,
+    });
+    const back = await w.post(
+      "/api/hosted/welcome",
+      { session: id, ...aim },
+      { cookie: `${b.cookie}; ${cookieFrom(res, "apunte_checkout")}` },
+    );
+    expect(await back.json()).toEqual({ renewed: true });
+    expect((await w.deps.notes.getUser(b.user.id))?.paidUntil).toBe(w.deps.now() + 3 * YEAR);
+    expect(a.user.paidUntil).toBe(w.deps.now() + YEAR);
+    await expectAUnchanged();
+  });
+
+  it("renew: B cannot finish a renewal that A started", async () => {
+    const { w, a, b, expectAUnchanged } = await hostedPair();
+    const mine = await w.post("/api/hosted/renew", {}, { cookie: b.cookie });
+    const theirs = await w.post("/api/hosted/renew", {}, { cookie: a.cookie });
+    const idA = ((await theirs.json()) as { url: string }).url.split("/").pop() ?? "";
+    w.billing.pay(idA, {
+      customerId: "cus_a",
+      subscriptionId: "sub_a2",
+      paidUntil: w.deps.now() + 3 * YEAR,
+    });
+    for (const cookie of [b.cookie, `${b.cookie}; ${cookieFrom(mine, "apunte_checkout")}`]) {
+      const res = await w.post("/api/hosted/welcome", { session: idA }, { cookie });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid_link" });
+    }
+    await expectAUnchanged();
+  });
+
+  it("portal: B gets B's portal, never A's", async () => {
+    const { w, b, aim, expectAUnchanged } = await hostedPair();
+    const res = await w.post("/api/hosted/portal", aim, { cookie: b.cookie });
+    expect(res.status).toBe(200);
+    const { url } = (await res.json()) as { url: string };
+    expect(url).toContain("/portal/cus_b?");
+    expect(url).not.toContain("cus_a");
+    await expectAUnchanged();
+  });
+
+  it("delete-account: A's passkey does not let B's session delete anything", async () => {
+    const { w, a, b, aim, expectAUnchanged } = await hostedPair();
+    const res = await w.post(
+      "/api/hosted/delete-account",
+      { challengeId: await w.challenge(), response: { id: a.key }, ...aim },
+      { cookie: b.cookie },
+    );
+    expect(res.status).toBe(401);
+    expect(w.verifyAuthentication).not.toHaveBeenCalled();
+    expect(await w.deps.notes.getUser(b.user.id)).not.toBeNull();
+    expect(w.billing.cancelled).toEqual([]);
+    await expectAUnchanged();
+  });
+
+  it("delete-account: B deleting B leaves A's account, data and subscription alone", async () => {
+    const { w, a, b, aim, expectAUnchanged } = await hostedPair();
+    const res = await w.post(
+      "/api/hosted/delete-account",
+      { challengeId: await w.challenge(), response: { id: b.key }, ...aim },
+      { cookie: b.cookie },
+    );
+    expect(res.status).toBe(204);
+    expect(await w.deps.notes.getUser(b.user.id)).toBeNull();
+    expect(w.billing.cancelled).toEqual(["sub_b"]);
+    expect(await w.accounts.isDeletedCustomer("cus_b")).toBe(true);
+    await expectAUnchanged();
+    const note = await w.app.request(`${H}/api/notes/${NOTE_A}`, {
+      headers: { Cookie: a.cookie },
+    });
+    expect(note.status).toBe(200);
+  });
+
+  it("no hosted answer to B carries A's data", async () => {
+    const { w, b, aim } = await hostedPair();
+    for (const path of ["renew", "portal", "delete-account", "welcome", "claim", "recover"]) {
+      const res = await w.post(`/api/hosted/${path}`, aim, { cookie: b.cookie });
+      const text = await res.text();
+      expect(text).not.toContain(SECRET);
+      expect(text).not.toContain("a@test.dev");
+      expect(text).not.toContain("cus_a");
+      expect(res.headers.getSetCookie().join(";")).not.toContain("apunte_claim");
+    }
   });
 });

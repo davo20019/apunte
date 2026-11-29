@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Verifier } from "../auth/passkeys.js";
 import type { Deps, Principal } from "../types.js";
+import { accountRoutes } from "./account-routes.js";
 import { billingRoutes } from "./billing-routes.js";
 import { recoveryRoutes } from "./recovery.js";
 import { signupRoutes } from "./signup.js";
@@ -9,11 +10,12 @@ import { signupRoutes } from "./signup.js";
 // /api/hosted, and only when deps.hosted is set.
 export function hostedRoutes(
   deps: Deps,
-  _verifier?: Verifier,
+  verifier?: Verifier,
 ): Hono<{ Variables: { principal: Principal } }> {
   const app = new Hono<{ Variables: { principal: Principal } }>();
   app.route("/", signupRoutes(deps));
   app.route("/", billingRoutes(deps));
   app.route("/", recoveryRoutes(deps));
+  app.route("/", accountRoutes(deps, verifier));
   return app;
 }
