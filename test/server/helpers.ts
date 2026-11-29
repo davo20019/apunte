@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 import { createApp } from "../../src/server/app.js";
 import { newToken } from "../../src/server/auth/tokens.js";
 import { D1NoteStore } from "../../src/server/store/d1-note-store.js";
+import { R2FileStore } from "../../src/server/store/r2-file-store.js";
 import type { Deps, Principal } from "../../src/server/types.js";
 
 export async function freshDb(): Promise<D1Database> {
@@ -54,7 +55,7 @@ export async function testApp(opts?: { setupCode?: string | null; now?: () => nu
 
   const deps: Deps = {
     notes,
-    files: null,
+    files: new R2FileStore(env.FILES),
     setupCode: opts?.setupCode ?? null,
     now: nowFn,
   };
