@@ -12,6 +12,45 @@ export class ApiError extends Error {
   }
 }
 
+export interface MeAccount {
+  email: string | null;
+  plan: "owner" | "paid";
+  state: "active" | "grace" | "lapsed";
+  paidUntil: number | null;
+  bytesUsed: number;
+}
+
+export interface MeResponse {
+  signedIn: boolean;
+  hasOwner?: boolean;
+  hosted: boolean;
+  priceLabel?: string;
+  account?: MeAccount;
+}
+
+const ERROR_COPY: Record<string, string> = {
+  storage_full: "Storage is full.",
+  note_limit: "You have reached the note limit.",
+  token_limit: "You have reached the token limit.",
+  passkey_limit: "You have reached the passkey limit.",
+  rate_limited: "Too many tries. Wait a bit.",
+  invalid_email: "That email does not look right.",
+  account_exists: "You already have an account. Sign in.",
+};
+
+/** The server's `{ error }` code, or null when the failure was not an API error. */
+export function errorCode(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const code = (err.body as { error?: unknown } | null)?.error;
+  return typeof code === "string" ? code : null;
+}
+
+/** One plain line for a known error code, otherwise the fallback. */
+export function errorText(err: unknown, fallback: string): string {
+  const code = typeof err === "string" ? err : errorCode(err);
+  return (code && ERROR_COPY[code]) || fallback;
+}
+
 async function request(path: string, method = "GET", body?: unknown): Promise<Response> {
   return fetch(path, {
     method,
@@ -45,7 +84,7 @@ async function empty(path: string, method: string, body?: unknown): Promise<void
 const notePath = (id: string) => `/api/notes/${encodeURIComponent(id)}`;
 
 export const api = {
-  me: () => json<{ signedIn: boolean; hasOwner: boolean }>("/api/auth/me"),
+  me: () => json<MeResponse>("/api/auth/me"),
   list(q?: string, cursor?: string) {
     const params = new URLSearchParams();
     if (q !== undefined) params.set("q", q);
@@ -68,13 +107,14 @@ export const api = {
     return { ok: true, note: data as Note };
   },
   remove: (id: string) => empty(notePath(id), "DELETE"),
-  registerOptions: (input: { setupCode?: string; name: string }) =>
+  registerOptions: (input: { setupCode?: string; name: string; email?: string }) =>
     json<{ challengeId: string; options: unknown }>("/api/auth/register/options", "POST", input),
   registerVerify: (input: {
     challengeId: string;
     name: string;
     response: unknown;
     setupCode?: string;
+    email?: string;
   }) => empty("/api/auth/register/verify", "POST", input),
   loginOptions: () =>
     json<{ challengeId: string; options: unknown }>("/api/auth/login/options", "POST"),
@@ -88,4 +128,14 @@ export const api = {
   createToken: (input: { name: string; scope: Scope }) =>
     json<{ token: string; info: TokenInfo }>("/api/tokens", "POST", input),
   revokeToken: (id: string) => empty(`/api/tokens/${encodeURIComponent(id)}`, "DELETE"),
+  checkout: (email: string) => json<{ url: string }>("/api/hosted/checkout", "POST", { email }),
+  welcome: (session: string) =>
+    json<{ renewed: true } | { email: string }>("/api/hosted/welcome", "POST", { session }),
+  claim: (token: string) =>
+    json<{ email: string; kind: "finish" | "recover" }>("/api/hosted/claim", "POST", { token }),
+  recover: (email: string) => json<{ ok: true }>("/api/hosted/recover", "POST", { email }),
+  renew: () => json<{ url: string }>("/api/hosted/renew", "POST"),
+  portal: () => json<{ url: string }>("/api/hosted/portal", "POST"),
+  deleteAccount: (input: { challengeId: string; response: unknown }) =>
+    empty("/api/hosted/delete-account", "POST", input),
 };

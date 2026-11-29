@@ -1,14 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, NoteSummary } from "../server/types.js";
-import { api } from "./api.js";
+import { api, type MeAccount, type MeResponse } from "./api.js";
 import { getCachedList, setCachedList } from "./cache.js";
 import { IconMark, IconPlus } from "./icons.js";
-import { navigate, route } from "./router.js";
+import { navigate, type Route, route } from "./router.js";
 import { resumeDrafts } from "./saver.js";
 import { Editor } from "./screens/Editor.js";
+import { Join } from "./screens/Join.js";
 import { List } from "./screens/List.js";
 import { Login } from "./screens/Login.js";
+import { Recover } from "./screens/Recover.js";
 import { Settings } from "./screens/Settings.js";
+import { Welcome } from "./screens/Welcome.js";
+
+interface Auth {
+  checked: boolean;
+  signedIn: boolean;
+  hasOwner: boolean;
+  hosted: boolean;
+  priceLabel?: string;
+  account?: MeAccount;
+}
+
+function toAuth(me: MeResponse): Auth {
+  return {
+    checked: true,
+    signedIn: me.signedIn,
+    hasOwner: me.hasOwner ?? true,
+    hosted: me.hosted,
+    priceLabel: me.priceLabel,
+    account: me.account,
+  };
+}
+
+// Screens that only exist in hosted mode; self-host treats their paths as unknown.
+function isHostedScreen(screen: Route["screen"]): boolean {
+  return screen === "join" || screen === "welcome" || screen === "finish" || screen === "recover";
+}
 
 function noteToSummary(note: Note): NoteSummary {
   const lines = note.body.split(/\r?\n/);
@@ -34,11 +62,13 @@ function noteToSummary(note: Note): NoteSummary {
 
 export function App() {
   const current = route.value;
-  const [auth, setAuth] = useState<{ checked: boolean; signedIn: boolean; hasOwner: boolean }>({
+  const [auth, setAuth] = useState<Auth>({
     checked: false,
     signedIn: false,
     hasOwner: true,
+    hosted: false,
   });
+  const lapsed = auth.hosted && auth.account?.state === "lapsed";
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -83,14 +113,22 @@ export function App() {
       .me()
       .then((me) => {
         if (cancelled) return;
-        setAuth({ checked: true, signedIn: me.signedIn, hasOwner: me.hasOwner });
-        const cur = route.value;
+        setAuth(toAuth(me));
+        const cur = route.value.screen;
+        const onAuth = cur === "login" || cur === "setup";
+        const onHosted = me.hosted && isHostedScreen(cur);
         if (!me.signedIn) {
-          if (cur.screen !== "login" && cur.screen !== "setup") {
-            navigate(me.hasOwner ? "/login" : "/setup", { replace: true });
+          if (!onAuth && !onHosted) {
+            navigate(me.hosted || me.hasOwner ? "/login" : "/setup", { replace: true });
           }
         } else {
-          if (cur.screen === "login" || cur.screen === "setup") {
+          // Welcome and finish still run when signed in: a renewal returns to /welcome.
+          if (
+            onAuth ||
+            cur === "join" ||
+            cur === "recover" ||
+            (!me.hosted && isHostedScreen(cur))
+          ) {
             navigate("/", { replace: true });
           }
           void refreshAfterAuth();
@@ -99,7 +137,8 @@ export function App() {
       .catch(() => {
         // Offline cold start: keep showing cached notes shell rather than forcing login.
         if (!cancelled) {
-          setAuth({ checked: false, signedIn: false, hasOwner: true });
+          setAuth({ checked: false, signedIn: false, hasOwner: true, hosted: false });
+          if (isHostedScreen(route.value.screen)) navigate("/", { replace: true });
         }
       });
 
@@ -111,9 +150,33 @@ export function App() {
   // Redirect /new to a freshly generated UUID note
   useEffect(() => {
     if (current.screen === "new" && auth.signedIn) {
-      navigate(`/n/${crypto.randomUUID()}`, { replace: true });
+      navigate(lapsed ? "/" : `/n/${crypto.randomUUID()}`, { replace: true });
     }
-  }, [current.screen, auth.signedIn]);
+  }, [current.screen, auth.signedIn, lapsed]);
+
+  const handleSignedIn = () => {
+    setAuth((a) => ({ ...a, checked: true, signedIn: true, hasOwner: true }));
+    navigate("/", { replace: true });
+    void refreshAfterAuth();
+    // Hosted mode shows the account, which only /me knows.
+    if (auth.hosted) void api.me().then((me) => setAuth(toAuth(me)));
+  };
+
+  // After a hosted sign-up, recovery or renewal: read the account again and open the notes.
+  const handleHostedDone = async () => {
+    try {
+      const me = await api.me();
+      setAuth(toAuth(me));
+      navigate(me.signedIn ? "/" : "/login", { replace: true });
+      if (me.signedIn) void refreshAfterAuth();
+    } catch {
+      window.location.replace("/");
+    }
+  };
+
+  const handlePlanEnded = useCallback(() => {
+    setAuth((a) => (a.account ? { ...a, account: { ...a.account, state: "lapsed" } } : a));
+  }, []);
 
   function handleQueryChange(next: string) {
     setQuery(next);
@@ -168,17 +231,30 @@ export function App() {
     [query],
   );
 
+  if (isHostedScreen(current.screen)) {
+    // Wait for /me: these screens exist only in hosted mode, and each link is used once.
+    if (!auth.checked || !auth.hosted) return null;
+    if (current.screen === "welcome" || current.screen === "finish") {
+      return (
+        <Welcome
+          key={current.screen}
+          kind={current.screen}
+          value={current.screen === "welcome" ? current.session : current.token}
+          onDone={() => void handleHostedDone()}
+        />
+      );
+    }
+    if (!auth.signedIn) return current.screen === "join" ? <Join /> : <Recover />;
+  }
+
   if (current.screen === "setup") {
     return (
       <Login
         mode="setup"
         initialCode={current.code}
         hasOwner={auth.hasOwner}
-        onSignedIn={() => {
-          setAuth({ checked: true, signedIn: true, hasOwner: true });
-          navigate("/", { replace: true });
-          void refreshAfterAuth();
-        }}
+        hosted={auth.hosted}
+        onSignedIn={handleSignedIn}
       />
     );
   }
@@ -188,11 +264,9 @@ export function App() {
       <Login
         mode={auth.hasOwner ? "login" : "setup"}
         hasOwner={auth.hasOwner}
-        onSignedIn={() => {
-          setAuth({ checked: true, signedIn: true, hasOwner: true });
-          navigate("/", { replace: true });
-          void refreshAfterAuth();
-        }}
+        hosted={auth.hosted}
+        priceLabel={auth.priceLabel}
+        onSignedIn={handleSignedIn}
       />
     );
   }
@@ -210,6 +284,7 @@ export function App() {
         hasMore={nextCursor !== null}
         onQueryChange={handleQueryChange}
         onLoadMore={handleLoadMore}
+        lapsed={lapsed}
       />
       {current.screen === "editor" ? (
         <Editor
@@ -218,11 +293,20 @@ export function App() {
           onSaved={handleNoteSaved}
           onDeleted={handleNoteDeleted}
           onConflictCreated={() => void fetchList(query)}
+          readOnly={lapsed}
+          onPlanEnded={handlePlanEnded}
         />
       ) : current.screen === "settings" ? (
         <Settings
+          account={auth.hosted ? auth.account : undefined}
           onSignedOut={() => {
-            setAuth({ checked: true, signedIn: false, hasOwner: true });
+            setAuth((a) => ({
+              ...a,
+              checked: true,
+              signedIn: false,
+              hasOwner: true,
+              account: undefined,
+            }));
             setNotes([]);
             navigate("/login", { replace: true });
           }}
@@ -232,10 +316,12 @@ export function App() {
           <div class="detail-empty">
             <IconMark size={44} />
             <div>Select a note or start a new one.</div>
-            <button type="button" class="btn text-accent" onClick={() => navigate("/new")}>
-              <IconPlus size={17} />
-              <span>New note</span>
-            </button>
+            {!lapsed && (
+              <button type="button" class="btn text-accent" onClick={() => navigate("/new")}>
+                <IconPlus size={17} />
+                <span>New note</span>
+              </button>
+            )}
           </div>
         </main>
       )}

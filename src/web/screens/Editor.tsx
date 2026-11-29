@@ -1,18 +1,22 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Note } from "../../server/types.js";
-import { ApiError, api } from "../api.js";
+import { ApiError, api, errorText } from "../api.js";
 import { dropCachedNote, getCachedNote, setCachedNote } from "../cache.js";
 import { clearDraft, loadDraft } from "../drafts.js";
 import { IconBack, IconEdit, IconEye, IconMore, IconSparkle, IconTrash } from "../icons.js";
 import { renderSafeMarkdown } from "../markdown.js";
 import { navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
+import { RenewBanner } from "./List.js";
 
 interface EditorProps {
   id: string;
   onSaved: (note: Note) => void;
   onDeleted: (id: string) => void;
   onConflictCreated: (noteId: string) => void;
+  /** The plan ended: the note can be read but not changed or deleted. */
+  readOnly?: boolean;
+  onPlanEnded?: () => void;
 }
 
 function previewTitle(body: string): string {
@@ -24,9 +28,17 @@ function previewTitle(body: string): string {
   return "Untitled";
 }
 
-export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProps) {
+export function Editor({
+  id,
+  onSaved,
+  onDeleted,
+  onConflictCreated,
+  readOnly,
+  onPlanEnded,
+}: EditorProps) {
   const [body, setBody] = useState("");
-  const [status, setStatus] = useState<SaveStatus | "">("");
+  const [status, setStatus] = useState<SaveStatus>("");
+  const [limit, setLimit] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [previewHtml, setPreviewHtml] = useState("");
   const [conflict, setConflict] = useState<{ id: string; title: string } | null>(null);
@@ -47,6 +59,8 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
   onSavedRef.current = onSaved;
   const onConflictCreatedRef = useRef(onConflictCreated);
   onConflictCreatedRef.current = onConflictCreated;
+  const onPlanEndedRef = useRef(onPlanEnded);
+  onPlanEndedRef.current = onPlanEnded;
 
   function buildSaver(noteId: string, baseVersion: number) {
     saverRef.current?.dispose();
@@ -68,7 +82,12 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
         return res;
       },
       newId: () => crypto.randomUUID(),
-      onStatus: (s) => setStatus(s),
+      onStatus: (s) => {
+        setStatus(s);
+        if (s) setLimit(null);
+      },
+      onPlanEnded: () => onPlanEndedRef.current?.(),
+      onError: (code) => setLimit(errorText(code, "")),
       onConflict: (copy, server, hasNewerEdit) => {
         if (server.deletedAt !== null) {
           void dropCachedNote(noteId);
@@ -99,6 +118,7 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
     setPreviewHtml("");
     setConflict(null);
     setStatus("");
+    setLimit(null);
     setAgentTag(null);
 
     const draft = loadDraft(id);
@@ -314,8 +334,9 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
     return () => el.removeEventListener("click", onClick);
   }, [preview]);
 
+  const statusText = limit || status;
   const statusState =
-    status === "Not saved — retrying" ? "error" : status === "Saving" ? "saving" : "saved";
+    limit || status === "Not saved — retrying" ? "error" : status === "Saving" ? "saving" : "saved";
   const noteTitle = previewTitle(body);
 
   return (
@@ -372,19 +393,25 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
               {preview ? <IconEdit /> : <IconEye />}
               <span>{preview ? "Edit" : "Preview"}</span>
             </button>
-            <hr class="menu-sep" />
-            <button
-              type="button"
-              role="menuitem"
-              class="menu-item danger"
-              onClick={openDeleteConfirm}
-            >
-              <IconTrash />
-              <span>Delete</span>
-            </button>
+            {!readOnly && (
+              <>
+                <hr class="menu-sep" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="menu-item danger"
+                  onClick={openDeleteConfirm}
+                >
+                  <IconTrash />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
+
+      {readOnly && <RenewBanner />}
 
       {conflict && (
         <div class="banner" role="status">
@@ -420,6 +447,7 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
             class="editor-textarea"
             aria-label="Note content"
             placeholder="Title"
+            readOnly={readOnly}
             value={body}
             onInput={(e) => {
               const next = e.currentTarget.value;
@@ -429,10 +457,10 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
           />
         )}
         <div class="save-status" data-state={statusState} aria-live="polite">
-          {status && (
+          {statusText && (
             <>
               <span class="status-dot" aria-hidden="true" />
-              <span>{status}</span>
+              <span>{statusText}</span>
             </>
           )}
         </div>

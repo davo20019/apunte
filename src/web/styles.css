@@ -1081,11 +1081,40 @@ dialog[open]::backdrop {
 }
 
 .auth-switch a {
+  display: inline-block;
+  padding: 12px 8px;
   color: var(--muted);
 }
 
 .auth-switch a:hover {
   color: var(--text);
+}
+
+.auth-second {
+  margin-top: 12px;
+}
+
+.inline-link {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.plan-banner {
+  margin-top: 8px;
+}
+
+.plan-banner .btn {
+  flex: none;
+  background: var(--text);
+  color: var(--bg);
+}
+
+.settings-screen > .plan-banner {
+  margin: 0 0 28px;
+}
+
+.settings-row-email {
+  overflow-wrap: anywhere;
 }
 
 .error-text {

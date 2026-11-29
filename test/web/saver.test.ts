@@ -120,6 +120,54 @@ describe("saver", () => {
     expect(onStatus).toHaveBeenLastCalledWith("Not saved — retrying");
   });
 
+  it("stops on 402, keeps the draft and reports the plan ended once", async () => {
+    const put = vi.fn<typeof api.put>().mockRejectedValue(new ApiError(402, { error: "lapsed" }));
+    const onStatus = vi.fn();
+    const onPlanEnded = vi.fn();
+    const saver = createSaver({
+      id: "note",
+      baseVersion: 1,
+      put,
+      newId: () => "copy",
+      onStatus,
+      onConflict: vi.fn(),
+      onPlanEnded,
+    });
+    saver.edit("local");
+    await saver.flush();
+    await vi.advanceTimersByTimeAsync(100000);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(onPlanEnded).toHaveBeenCalledTimes(1);
+    expect(loadDraft("note")?.body).toBe("local");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(onStatus).not.toHaveBeenCalledWith("Not saved — retrying");
+    expect(onStatus).toHaveBeenLastCalledWith("");
+  });
+
+  it("reports note_limit through onError without retrying", async () => {
+    const put = vi
+      .fn<typeof api.put>()
+      .mockRejectedValue(new ApiError(403, { error: "note_limit" }));
+    const onStatus = vi.fn();
+    const onError = vi.fn();
+    const saver = createSaver({
+      id: "note",
+      baseVersion: 0,
+      put,
+      newId: () => "copy",
+      onStatus,
+      onConflict: vi.fn(),
+      onError,
+    });
+    saver.edit("local");
+    await saver.flush();
+    await vi.advanceTimersByTimeAsync(100000);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledExactlyOnceWith("note_limit");
+    expect(loadDraft("note")?.body).toBe("local");
+    expect(onStatus).not.toHaveBeenCalledWith("Not saved — retrying");
+  });
+
   it("keeps and retries the draft when creating a conflict copy fails", async () => {
     const { saver, put, onConflict } = setup();
     put.mockResolvedValueOnce({ ok: false, conflict: note() });

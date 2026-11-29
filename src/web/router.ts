@@ -6,7 +6,11 @@ export type Route =
   | { screen: "new" }
   | { screen: "settings" }
   | { screen: "login" }
-  | { screen: "setup"; code: string | null };
+  | { screen: "setup"; code: string | null }
+  | { screen: "join" }
+  | { screen: "welcome"; session: string }
+  | { screen: "finish"; token: string }
+  | { screen: "recover" };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -19,6 +23,11 @@ export function parseRoute(urlOrPath: string): Route {
   if (path === "/settings") return { screen: "settings" };
   if (path === "/login") return { screen: "login" };
   if (path === "/setup") return { screen: "setup", code: url.searchParams.get("code") };
+  if (path === "/join") return { screen: "join" };
+  if (path === "/welcome")
+    return { screen: "welcome", session: url.searchParams.get("session") ?? "" };
+  if (path === "/finish") return { screen: "finish", token: url.searchParams.get("token") ?? "" };
+  if (path === "/recover") return { screen: "recover" };
 
   if (path.startsWith("/n/")) {
     const id = path.slice(3);

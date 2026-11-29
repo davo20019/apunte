@@ -1,14 +1,27 @@
-import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser";
-import { useEffect, useState } from "preact/hooks";
+import type {
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { Scope, TokenInfo } from "../../server/types.js";
-import { ApiError, api } from "../api.js";
+import { ApiError, api, errorText, type MeAccount } from "../api.js";
 import { clearCache } from "../cache.js";
 import { clearAllDrafts } from "../drafts.js";
 import { IconBack, IconDownload, IconPlus } from "../icons.js";
 import { navigate } from "../router.js";
+import { RenewBanner } from "./List.js";
 
 interface SettingsProps {
+  /** The hosted account; absent when self-hosting, which hides everything hosted. */
+  account?: MeAccount;
   onSignedOut: () => void;
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${Math.round(n / 1024)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(1)} GB`;
 }
 
 interface PasskeyItem {
@@ -26,7 +39,9 @@ function formatDate(ts: number | null): string {
   });
 }
 
-export function Settings({ onSignedOut }: SettingsProps) {
+export function Settings({ account, onSignedOut }: SettingsProps) {
+  const paid = account?.plan === "paid";
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
   const [addingPasskey, setAddingPasskey] = useState(false);
@@ -66,7 +81,9 @@ export function Settings({ onSignedOut }: SettingsProps) {
       setAddingPasskey(false);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add passkey.");
+      setError(
+        errorText(err, "") || (err instanceof Error ? err.message : "Could not add passkey."),
+      );
     } finally {
       setBusy(false);
     }
@@ -99,8 +116,8 @@ export function Settings({ onSignedOut }: SettingsProps) {
       setTokenName("");
       setAddingToken(false);
       await refresh();
-    } catch {
-      setError("Could not create token.");
+    } catch (err) {
+      setError(errorText(err, "Could not create token."));
     } finally {
       setBusy(false);
     }
@@ -135,6 +152,45 @@ export function Settings({ onSignedOut }: SettingsProps) {
       onSignedOut();
     } catch {
       setError("Could not sign out. Check your connection and try again.");
+    }
+  }
+
+  async function handleBilling() {
+    setError(null);
+    try {
+      const { url } = await api.portal();
+      window.location.assign(url);
+    } catch (err) {
+      setError(errorText(err, "Could not open billing. Try again."));
+    }
+  }
+
+  async function handleDeleteAccount() {
+    const dialog = deleteDialogRef.current;
+    if (!dialog) return;
+    const choice = dialog.returnValue;
+    dialog.returnValue = "";
+    if (choice !== "delete" || busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const { challengeId, options } = await api.loginOptions();
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const response = await startAuthentication({
+        optionsJSON: options as PublicKeyCredentialRequestOptionsJSON,
+      });
+      await api.deleteAccount({ challengeId, response });
+      await clearCache();
+      clearAllDrafts();
+      onSignedOut();
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.status === 401
+          ? "Passkey was not recognized."
+          : errorText(err, "Could not delete the account. Try again."),
+      );
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -315,6 +371,57 @@ export function Settings({ onSignedOut }: SettingsProps) {
           </div>
         </section>
 
+        {account && account.state !== "active" && (
+          <RenewBanner
+            text={
+              account.state === "grace" && account.paidUntil
+                ? `Your plan ended on ${formatDate(account.paidUntil)}. Renew to keep writing.`
+                : undefined
+            }
+          />
+        )}
+
+        {account && (
+          <section class="settings-group" aria-labelledby="sec-hosted">
+            <h2 id="sec-hosted" class="settings-group-label">
+              Account
+            </h2>
+            <div class="settings-card">
+              {account.email && (
+                <div class="settings-row">
+                  <div class="settings-row-title settings-row-email">{account.email}</div>
+                </div>
+              )}
+              <div class="settings-row">
+                <div class="settings-row-title">Storage</div>
+                <div class="settings-row-meta">
+                  {formatBytes(account.bytesUsed)}
+                  {paid ? " of 1 GB" : ""}
+                </div>
+              </div>
+              {paid && (
+                <>
+                  <button
+                    type="button"
+                    class="settings-action-row"
+                    onClick={() => void handleBilling()}
+                  >
+                    <span>Manage billing</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="settings-action-row danger"
+                    disabled={busy}
+                    onClick={() => deleteDialogRef.current?.showModal()}
+                  >
+                    <span>Delete account</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+        )}
+
         <section class="settings-group" aria-labelledby="sec-data">
           <h2 id="sec-data" class="settings-group-label">
             Export
@@ -327,10 +434,12 @@ export function Settings({ onSignedOut }: SettingsProps) {
           </div>
         </section>
 
-        <section class="settings-group" aria-labelledby="sec-account">
-          <h2 id="sec-account" class="settings-group-label">
-            Account
-          </h2>
+        <section class="settings-group" aria-labelledby={account ? undefined : "sec-account"}>
+          {!account && (
+            <h2 id="sec-account" class="settings-group-label">
+              Account
+            </h2>
+          )}
           <div class="settings-card">
             <button
               type="button"
@@ -342,6 +451,29 @@ export function Settings({ onSignedOut }: SettingsProps) {
           </div>
         </section>
       </div>
+
+      {paid && (
+        <dialog
+          ref={deleteDialogRef}
+          aria-labelledby="delete-account-title"
+          onClose={() => void handleDeleteAccount()}
+        >
+          <h1 id="delete-account-title" class="dialog-title">
+            Delete account
+          </h1>
+          <p class="dialog-body">
+            Delete your account and all notes? This cannot be undone and there is no refund.
+          </p>
+          <form method="dialog" class="dialog-actions">
+            <button type="submit" value="cancel" class="btn" autofocus>
+              Cancel
+            </button>
+            <button type="submit" value="delete" class="btn danger-solid">
+              Delete account
+            </button>
+          </form>
+        </dialog>
+      )}
     </main>
   );
 }

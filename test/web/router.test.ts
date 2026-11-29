@@ -14,6 +14,15 @@ describe("router", () => {
     expect(parseRoute("/setup")).toEqual({ screen: "setup", code: null });
   });
 
+  it("parses hosted routes", () => {
+    expect(parseRoute("/join")).toEqual({ screen: "join" });
+    expect(parseRoute("/welcome?session=abc")).toEqual({ screen: "welcome", session: "abc" });
+    expect(parseRoute("/welcome")).toEqual({ screen: "welcome", session: "" });
+    expect(parseRoute("/finish?token=t")).toEqual({ screen: "finish", token: "t" });
+    expect(parseRoute("/finish")).toEqual({ screen: "finish", token: "" });
+    expect(parseRoute("/recover")).toEqual({ screen: "recover" });
+  });
+
   it("falls back to list for unknown paths or malformed note ids", () => {
     expect(parseRoute("/n/not-a-uuid")).toEqual({ screen: "list" });
     expect(parseRoute("/unknown/path")).toEqual({ screen: "list" });

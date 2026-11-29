@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { NoteSummary } from "../../server/types.js";
+import { api, errorText } from "../api.js";
 import { IconClear, IconPlus, IconSearch, IconSettings, IconSparkle } from "../icons.js";
 import { navigate } from "../router.js";
 
@@ -11,6 +12,35 @@ interface ListProps {
   hasMore: boolean;
   onQueryChange: (q: string) => void;
   onLoadMore: () => void;
+  /** The plan ended: notes can be read but not written. */
+  lapsed?: boolean;
+}
+
+/** The notice shown once a plan has ended, with the button that starts a renewal. */
+export function RenewBanner({ text }: { text?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleRenew() {
+    setError(null);
+    setBusy(true);
+    try {
+      const { url } = await api.renew();
+      window.location.assign(url);
+    } catch (err) {
+      setError(errorText(err, "Could not start the renewal. Try again."));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div class="banner plan-banner" role="status">
+      <span>{error ?? text ?? "Your plan ended. Renew to keep writing."}</span>
+      <button type="button" class="btn" disabled={busy} onClick={() => void handleRenew()}>
+        Renew
+      </button>
+    </div>
+  );
 }
 
 function formatRelativeTime(ts: number): string {
@@ -36,6 +66,7 @@ export function List({
   hasMore,
   onQueryChange,
   onLoadMore,
+  lapsed,
 }: ListProps) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -64,7 +95,7 @@ export function List({
       }
       if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
-        navigate("/new");
+        if (!lapsed) navigate("/new");
         return;
       }
       const tag = (document.activeElement as HTMLElement | null)?.tagName;
@@ -75,7 +106,7 @@ export function List({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [lapsed]);
 
   function handleSearchKeyDown(e: KeyboardEvent) {
     if (e.key === "Escape") {
@@ -124,15 +155,17 @@ export function List({
             >
               <IconSettings />
             </button>
-            <button
-              type="button"
-              class="icon-btn primary-action"
-              aria-label="New note"
-              title="New note (Alt+N)"
-              onClick={() => navigate("/new")}
-            >
-              <IconPlus />
-            </button>
+            {!lapsed && (
+              <button
+                type="button"
+                class="icon-btn primary-action"
+                aria-label="New note"
+                title="New note (Alt+N)"
+                onClick={() => navigate("/new")}
+              >
+                <IconPlus />
+              </button>
+            )}
           </div>
         </div>
         <div class="search-wrap">
@@ -166,6 +199,8 @@ export function List({
           )}
         </div>
       </header>
+
+      {lapsed && <RenewBanner />}
 
       {notes.length === 0 ? (
         <div class="list-empty">
