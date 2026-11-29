@@ -136,7 +136,11 @@ function formatRelativeTime(ts: number): string {
   if (days < 7) {
     return new Date(ts).toLocaleDateString(undefined, { weekday: "short" });
   }
-  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const date = new Date(ts);
+  // Older than this year: the year matters ("Jun 13, 2022"), as imported notes go back years.
+  return date.getFullYear() === new Date().getFullYear()
+    ? date.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 /** Set by the Folders screen's search field: focus search when the list shows. */

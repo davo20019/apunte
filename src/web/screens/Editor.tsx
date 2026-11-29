@@ -14,7 +14,7 @@ import {
   topLine,
 } from "../caret.js";
 import { clearDraft, loadDraft, takeStarted } from "../drafts.js";
-import { newNoteFolder } from "../folders.js";
+import { folderName, newNoteFolder } from "../folders.js";
 import {
   applyToTextarea,
   continueList,
@@ -39,6 +39,7 @@ import {
   IconSparkle,
   IconTrash,
 } from "../icons.js";
+import { noteDates } from "../note-dates.js";
 import { listFolder, listHref, navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
 import { toggleTask } from "../tasks.js";
@@ -102,6 +103,13 @@ export function Editor({
   const latestVersionRef = useRef(0);
   // The note's folder as last seen from the server, or the one it is moving to.
   const pathRef = useRef<string | null>(null);
+  // The same folder, for the label in the top bar.
+  const [folder, setFolder] = useState<string | null>(null);
+  const [dates, setDates] = useState<{ created: number; updated: number } | null>(null);
+  const setPath = (path: string | null) => {
+    pathRef.current = path;
+    setFolder(path);
+  };
   const deletingRef = useRef(false);
   const pressRef = useRef<Press | null>(null);
   // Where the formatted view should put a line on screen after Done: px from its top.
@@ -135,8 +143,9 @@ export function Editor({
           void setCachedNote(res.note);
           if (targetId === noteId && !deletingRef.current) {
             latestVersionRef.current = Math.max(latestVersionRef.current, res.note.version);
-            pathRef.current = res.note.path;
+            setPath(res.note.path);
             setAgentTag(res.note.updatedBy !== "owner" ? res.note.updatedBy : null);
+            setDates({ created: res.note.createdAt, updated: res.note.updatedAt });
             onSavedRef.current(res.note);
           } else if (targetId !== noteId) {
             onConflictCreatedRef.current(targetId);
@@ -159,12 +168,13 @@ export function Editor({
           return;
         }
         latestVersionRef.current = Math.max(latestVersionRef.current, server.version);
-        pathRef.current = server.path;
+        setPath(server.path);
         void setCachedNote(server);
         if (!hasNewerEdit) {
           setBody(server.body);
         }
         setAgentTag(server.updatedBy !== "owner" ? server.updatedBy : null);
+        setDates({ created: server.createdAt, updated: server.updatedAt });
         setConflict(copy);
         onSavedRef.current(server);
       },
@@ -178,7 +188,7 @@ export function Editor({
     let cancelled = false;
     deletingRef.current = false;
     latestVersionRef.current = 0;
-    pathRef.current = newNoteFolder(id) ?? null;
+    setPath(newNoteFolder(id) ?? null);
     setMoving(false);
     anchorRef.current = null;
     setPreviewHtml("");
@@ -186,6 +196,7 @@ export function Editor({
     setStatus("");
     setLimit(null);
     setAgentTag(null);
+    setDates(null);
 
     const draft = loadDraft(id);
     // A note just started, or one never saved yet, opens ready to type.
@@ -193,7 +204,7 @@ export function Editor({
     if (draft) {
       latestVersionRef.current = draft.baseVersion;
       setBody(draft.body);
-      if (draft.path !== undefined) pathRef.current = draft.path;
+      if (draft.path !== undefined) setPath(draft.path);
       const saver = buildSaver(id, draft.baseVersion, draft.path);
       saver.edit(draft.body);
       void saver.flush();
@@ -207,10 +218,11 @@ export function Editor({
         const cached = await getCachedNote(id);
         if (!cancelled && cached && !loadDraft(id) && cached.version >= latestVersionRef.current) {
           latestVersionRef.current = cached.version;
-          pathRef.current = cached.path;
+          setPath(cached.path);
           setBody(cached.body);
           if (!cached.body.trim()) setEditing(true);
           setAgentTag(cached.updatedBy !== "owner" ? cached.updatedBy : null);
+          setDates({ created: cached.createdAt, updated: cached.updatedAt });
           buildSaver(id, cached.version);
         }
       }
@@ -220,10 +232,11 @@ export function Editor({
         if (remote.version >= latestVersionRef.current) {
           void setCachedNote(remote);
           setAgentTag(remote.updatedBy !== "owner" ? remote.updatedBy : null);
+          setDates({ created: remote.createdAt, updated: remote.updatedAt });
         }
         if (!loadDraft(id) && remote.version >= latestVersionRef.current) {
           latestVersionRef.current = remote.version;
-          pathRef.current = remote.path;
+          setPath(remote.path);
           setBody(remote.body);
           if (!remote.body.trim()) setEditing(true);
           buildSaver(id, remote.version);
@@ -457,7 +470,7 @@ export function Editor({
 
   function handleMove(path: string | null) {
     if (path === pathRef.current) return;
-    pathRef.current = path;
+    setPath(path);
     saverRef.current?.move(path, bodyRef.current);
   }
 
@@ -657,6 +670,23 @@ export function Editor({
         </div>
       )}
 
+      {(folder || dates) && (
+        <div class="note-meta">
+          {folder && (
+            <button
+              type="button"
+              class="note-meta-folder"
+              title={folder}
+              aria-label={`In folder ${folder}. Open folder`}
+              onClick={() => navigate(listHref(folder))}
+            >
+              <IconFolder size={13} />
+              <span>{folderName(folder)}</span>
+            </button>
+          )}
+          {dates && <span>{noteDates(dates.created, dates.updated)}</span>}
+        </div>
+      )}
       <div class="editor-wrap">
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: Edit and Cmd/Ctrl+Shift+P are the keyboard way in. */}
         <article
