@@ -39,7 +39,11 @@ export function createApp(
   if (deps.hosted) app.route("/api/hosted", hostedRoutes(deps, opts?.verifier));
 
   app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
-  app.onError((_err, c) => c.json({ error: "internal_error" }, 500));
+  app.onError((err, c) => {
+    // Name and message only: enough to debug from the host's logs, no request data.
+    console.error(`${c.req.method} ${new URL(c.req.url).pathname}: ${err.name}: ${err.message}`);
+    return c.json({ error: "internal_error" }, 500);
+  });
 
   return app;
 }

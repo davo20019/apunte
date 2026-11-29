@@ -102,7 +102,8 @@ export class StripeBilling implements Billing {
       now?: () => number;
     },
   ) {
-    this.fetchFn = o.fetch ?? globalThis.fetch;
+    // Wrapped: Workers throws "Illegal invocation" if fetch is called as a method of another object.
+    this.fetchFn = o.fetch ?? ((input, init) => fetch(input, init));
     this.now = o.now ?? Date.now;
   }
 
