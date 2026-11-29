@@ -86,4 +86,17 @@ describe("shared posix paths", () => {
     ];
     for (const [a, b] of pairs) expect(path.join(a, b)).toBe(posix.join(a, b));
   });
+  it("relative matches node:path", () => {
+    const pairs: [string, string][] = [
+      ["notes", "files/a/pic.png"],
+      ["notes/work", "files/a/pic.png"],
+      ["notes/work", "notes/b.md"],
+      ["notes", "notes/work/a.md"],
+      ["notes/a/b", "notes/a/c/d.md"],
+      ["notes", "notes"],
+      ["notes/", "files/x"],
+    ];
+    for (const [a, b] of pairs)
+      expect(path.relative(a, b), `${a} -> ${b}`).toBe(posix.relative(a, b));
+  });
 });

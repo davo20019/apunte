@@ -41,4 +41,17 @@ export function basename(path: string): string {
   return trimmed.slice(trimmed.lastIndexOf("/") + 1);
 }
 
-export const posix = { normalize, join, dirname, basename };
+/** The path from one relative path to another, both taken from the same folder. */
+export function relative(from: string, to: string): string {
+  const split = (p: string) =>
+    normalize(p)
+      .split("/")
+      .filter((part) => part !== "" && part !== ".");
+  const a = split(from);
+  const b = split(to);
+  let common = 0;
+  while (common < a.length && common < b.length && a[common] === b[common]) common++;
+  return [...a.slice(common).map(() => ".."), ...b.slice(common)].join("/");
+}
+
+export const posix = { normalize, join, dirname, basename, relative };

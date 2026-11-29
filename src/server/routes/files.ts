@@ -1,19 +1,10 @@
 import { Hono } from "hono";
+import { isValidFileKey } from "../../shared/file-key.js";
 import { FILE_CAP_BYTES, requireWritable } from "../account.js";
 import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
 import type { Deps, Principal } from "../types.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
-const KEY_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
-
-export function isValidFileKey(key: string): boolean {
-  if (key.length < 1 || key.length > 200) return false;
-  if (!KEY_RE.test(key)) return false;
-  for (const segment of key.split("/")) {
-    if (segment === "." || segment === "..") return false;
-  }
-  return true;
-}
 
 function extractRawKey(urlStr: string, prefix: string): string | null {
   const url = new URL(urlStr);

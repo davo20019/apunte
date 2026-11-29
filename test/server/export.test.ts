@@ -1,6 +1,6 @@
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { exportFileName } from "../../src/server/routes/export.js";
+import { exportFileName } from "../../src/shared/export.js";
 import { testApp } from "./helpers.js";
 
 const ORIGIN = "https://apunte.example";

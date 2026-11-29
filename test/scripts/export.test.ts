@@ -2,9 +2,10 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { rewriteLinks, runExport } from "../../scripts/export.js";
+import { runExport } from "../../scripts/export.js";
 import { ApiClient } from "../../scripts/lib/client.js";
 import type { Note, NoteSummary } from "../../src/server/types.js";
+import { exportPaths, rewriteLinks, uniqueName } from "../../src/shared/export.js";
 
 function makeFakeFetch(notes: Note[], files: Map<string, Uint8Array>): typeof fetch {
   return async (input) => {
@@ -40,6 +41,25 @@ function makeFakeFetch(notes: Note[], files: Map<string, Uint8Array>): typeof fe
     return Response.json({ error: "not_found" }, { status: 404 });
   };
 }
+
+describe("shared export layout", () => {
+  it("names clashing notes with -2, -3 and keeps them under notes/", () => {
+    expect(uniqueName(new Set(), "a.md")).toBe("a.md");
+    expect(uniqueName(new Set(["a.md", "a-2.md"]), "a.md")).toBe("a-3.md");
+    const note = (id: string) => ({ id, title: "Same", path: "Work" });
+    const paths = exportPaths([note("abcdefgh-1"), note("abcdefgh-2"), note("other-id")]);
+    expect([...paths.values()]).toEqual([
+      "notes/work/same-abcdefgh.md",
+      "notes/work/same-abcdefgh-2.md",
+      "notes/work/same-other-id.md",
+    ]);
+  });
+
+  it("keeps link titles and leaves an empty /files/ link alone", () => {
+    const out = rewriteLinks('[a](/files/x.png "Title") [b](/files/)', "notes/n.md", new Map());
+    expect(out).toBe('[a](../files/x.png "Title") [b](/files/)');
+  });
+});
 
 describe("full export script", () => {
   it("rewrites /files/ and /n/ links to relative paths and leaves unknown ids unchanged", () => {

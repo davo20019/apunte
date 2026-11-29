@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { isValidFileKey } from "../../src/server/routes/files.js";
+import { isValidFileKey } from "../../src/shared/file-key.js";
 import { testApp } from "./helpers.js";
 
 const ORIGIN = "https://apunte.example";

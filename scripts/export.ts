@@ -1,36 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join, posix } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { exportFileName } from "../src/server/routes/export.js";
-import { isValidFileKey } from "../src/server/routes/files.js";
 import type { Note } from "../src/server/types.js";
+import { exportPaths, rewriteLinks } from "../src/shared/export.js";
+import { isValidFileKey } from "../src/shared/file-key.js";
 import { ApiClient } from "./lib/client.js";
-
-const LINK_RE = /\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(\s+"[^"]*")?\)/g;
-
-export function rewriteLinks(
-  body: string,
-  notePath: string,
-  noteFiles: Map<string, string>,
-): string {
-  const fromDir = posix.dirname(notePath);
-  return body.replace(LINK_RE, (whole, target: string, title: string | undefined) => {
-    if (target.startsWith("/files/")) {
-      const key = target.slice("/files/".length);
-      if (!key) return whole;
-      const rel = posix.relative(fromDir, `files/${key}`);
-      return `](${rel}${title ?? ""})`;
-    }
-    if (target.startsWith("/n/")) {
-      const id = target.slice("/n/".length);
-      const dest = noteFiles.get(id);
-      if (!dest) return whole;
-      const rel = posix.relative(fromDir, dest);
-      return `](${rel}${title ?? ""})`;
-    }
-    return whole;
-  });
-}
 
 export interface ExportOptions {
   client: ApiClient;
@@ -59,10 +33,7 @@ export async function runExport(opts: ExportOptions): Promise<{ notes: number; f
   }
 
   // Map every note id to its relative export path under notes/
-  const noteFiles = new Map<string, string>();
-  for (const note of notes) {
-    noteFiles.set(note.id, `notes/${exportFileName(note)}`);
-  }
+  const noteFiles = exportPaths(notes);
 
   // Write notes with rewritten relative links
   for (const note of notes) {

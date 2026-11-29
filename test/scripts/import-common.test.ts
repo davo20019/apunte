@@ -24,7 +24,7 @@ import {
 } from "../../scripts/lib/import-common";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// The server's rule (src/server/routes/files.ts isValidFileKey).
+// The server's rule (src/shared/file-key.ts isValidFileKey).
 const KEY_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 const validKey = (key: string) =>
   key.length >= 1 &&

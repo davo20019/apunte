@@ -7,7 +7,7 @@ import { runKeepImport } from "../../scripts/import-keep";
 import { ApiClient, type PutNoteInput } from "../../scripts/lib/client";
 import { fileKey, type ImportPlan, stableUuid } from "../../scripts/lib/import-common";
 import { planKeepImport, readKeepExport } from "../../scripts/lib/keep";
-import { isValidFileKey } from "../../src/server/routes/files";
+import { isValidFileKey } from "../../src/shared/file-key";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CREATED_US = 1_690_000_000_123_456;

@@ -13,7 +13,7 @@ import {
   readEvernoteExport,
 } from "../../scripts/lib/evernote";
 import type { PlannedNote } from "../../scripts/lib/import-common";
-import { isValidFileKey } from "../../src/server/routes/files";
+import { isValidFileKey } from "../../src/shared/file-key";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const md5 = (data: Uint8Array) => createHash("md5").update(data).digest("hex");
