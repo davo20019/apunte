@@ -74,6 +74,7 @@ beforeEach(async () => {
     files: new R2FileStore(env.FILES),
     setupCode: "secret",
     now: () => now,
+    hosted: null,
   };
   registration
     .mockReset()

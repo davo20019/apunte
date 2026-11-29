@@ -65,9 +65,30 @@ export interface Passkey {
   createdAt: number;
 }
 
+export interface User {
+  id: string;
+  email: string | null;
+  plan: "owner" | "paid";
+  status: "active" | "lapsed";
+  paidUntil: number | null; // unix ms
+  billingCustomerId: string | null;
+  billingSubId: string | null;
+  bytesUsed: number;
+  lapsedAt: number | null; // unix ms
+  createdAt: number; // unix ms
+}
+
+// Set only when the install sells accounts; self-host leaves it null.
+export interface HostedDeps {
+  appUrl: string; // e.g. "https://app.example.com", no trailing slash
+  priceLabel: string; // shown on the buy button and at checkout
+  clientIp: (req: Request) => string;
+}
+
 export interface Deps {
   notes: NoteStore;
   files: FileStore;
   setupCode: string | null;
   now: () => number;
+  hosted: HostedDeps | null;
 }

@@ -16,6 +16,10 @@ describe("schema", () => {
       "tokens",
       "notes",
       "notes_fts",
+      "links",
+      "billing_events",
+      "deleted_accounts",
+      "rate_limits",
     ]) {
       expect(names).toContain(t);
     }
@@ -62,5 +66,37 @@ describe("schema", () => {
       .bind("charlie")
       .all();
     expect(hit4.results).toHaveLength(0);
+  });
+
+  it("keeps emails unique but allows many users without one", async () => {
+    const db = await freshDb();
+    const insert = (id: string, email: string | null) =>
+      db
+        .prepare("INSERT INTO users (id, created_at, email) VALUES (?, 1000, ?)")
+        .bind(id, email)
+        .run();
+    await insert("u1", null);
+    await insert("u2", null);
+    await insert("u3", "a@b.com");
+    await expect(insert("u4", "a@b.com")).rejects.toThrow();
+    const { results } = await db.prepare("SELECT id FROM users ORDER BY id").all<{ id: string }>();
+    expect(results.map((r) => r.id)).toEqual(["u1", "u2", "u3"]);
+  });
+
+  it("keeps billing customer ids unique where set and defaults new users to owner", async () => {
+    const db = await freshDb();
+    const insert = (id: string, customer: string | null) =>
+      db
+        .prepare("INSERT INTO users (id, created_at, billing_customer_id) VALUES (?, 1000, ?)")
+        .bind(id, customer)
+        .run();
+    await insert("u1", null);
+    await insert("u2", null);
+    await insert("u3", "cus_1");
+    await expect(insert("u4", "cus_1")).rejects.toThrow();
+    const row = await db
+      .prepare("SELECT plan, status, bytes_used, paid_until FROM users WHERE id = 'u1'")
+      .first();
+    expect(row).toEqual({ plan: "owner", status: "active", bytes_used: 0, paid_until: null });
   });
 });

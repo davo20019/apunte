@@ -6,11 +6,18 @@ import type {
   SaveResult,
   Scope,
   TokenInfo,
+  User,
 } from "../types.js";
 
 export interface NoteStore {
-  ensureOwner(now: number): Promise<string>;
+  // New owner rows get plan "owner", status "active"; email is stored trimmed and lowercased.
+  ensureOwner(now: number, email?: string): Promise<string>;
   getOwnerId(): Promise<string | null>;
+  getUser(userId: string): Promise<User | null>;
+  // Atomic; never below 0; returns the new total.
+  addBytes(userId: string, delta: number): Promise<number>;
+  // Live notes only.
+  countNotes(userId: string): Promise<number>;
   listNotes(
     userId: string,
     opts: { q?: string; cursor?: string; limit: number },
@@ -38,6 +45,7 @@ export interface NoteStore {
   createSession(id: string, userId: string, expiresAt: number): Promise<void>;
   getSession(id: string, now: number): Promise<{ userId: string } | null>;
   deleteSession(id: string): Promise<void>;
+  deleteSessions(userId: string): Promise<void>;
 
   createToken(t: {
     id: string;

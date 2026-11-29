@@ -7,9 +7,38 @@ import type {
   SaveResult,
   Scope,
   TokenInfo,
+  User,
 } from "../types.js";
 import { toFtsQuery } from "./fts.js";
 import type { NoteStore } from "./note-store.js";
+
+export interface UserRow {
+  id: string;
+  email: string | null;
+  plan: User["plan"];
+  status: User["status"];
+  paid_until: number | null;
+  billing_customer_id: string | null;
+  billing_sub_id: string | null;
+  bytes_used: number;
+  lapsed_at: number | null;
+  created_at: number;
+}
+
+export function rowToUser(row: UserRow): User {
+  return {
+    id: row.id,
+    email: row.email,
+    plan: row.plan,
+    status: row.status,
+    paidUntil: row.paid_until,
+    billingCustomerId: row.billing_customer_id,
+    billingSubId: row.billing_sub_id,
+    bytesUsed: row.bytes_used,
+    lapsedAt: row.lapsed_at,
+    createdAt: row.created_at,
+  };
+}
 
 interface PasskeyRow {
   id: string;
@@ -159,25 +188,54 @@ function decodeSearchCursor(cursor: string): number {
 export class D1NoteStore implements NoteStore {
   constructor(private readonly db: D1Database) {}
 
-  async ensureOwner(now: number): Promise<string> {
+  async ensureOwner(now: number, email?: string): Promise<string> {
     const existing = await this.getOwnerId();
     if (existing) return existing;
     const id = crypto.randomUUID();
+    const normalized = email === undefined ? null : email.trim().toLowerCase();
+    // One statement, so two first-time callers cannot both create an owner.
     await this.db
-      .prepare("INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)")
-      .bind(id, now)
+      .prepare(
+        `INSERT INTO users (id, created_at, email, plan, status)
+         SELECT ?, ?, ?, 'owner', 'active'
+         WHERE NOT EXISTS (SELECT 1 FROM users WHERE plan = 'owner')`,
+      )
+      .bind(id, now, normalized)
       .run();
-    const row = await this.db
-      .prepare("SELECT id FROM users ORDER BY created_at ASC LIMIT 1")
-      .first<{ id: string }>();
-    return row ? row.id : id;
+    return (await this.getOwnerId()) ?? id;
   }
 
   async getOwnerId(): Promise<string | null> {
     const row = await this.db
-      .prepare("SELECT id FROM users ORDER BY created_at ASC LIMIT 1")
+      .prepare("SELECT id FROM users WHERE plan = 'owner' ORDER BY created_at ASC, id ASC LIMIT 1")
       .first<{ id: string }>();
     return row ? row.id : null;
+  }
+
+  async getUser(userId: string): Promise<User | null> {
+    const row = await this.db
+      .prepare("SELECT * FROM users WHERE id = ?")
+      .bind(userId)
+      .first<UserRow>();
+    return row ? rowToUser(row) : null;
+  }
+
+  async addBytes(userId: string, delta: number): Promise<number> {
+    const row = await this.db
+      .prepare(
+        "UPDATE users SET bytes_used = MAX(0, bytes_used + ?) WHERE id = ? RETURNING bytes_used",
+      )
+      .bind(delta, userId)
+      .first<{ bytes_used: number }>();
+    return row ? row.bytes_used : 0;
+  }
+
+  async countNotes(userId: string): Promise<number> {
+    const row = await this.db
+      .prepare("SELECT COUNT(*) AS n FROM notes WHERE user_id = ? AND deleted_at IS NULL")
+      .bind(userId)
+      .first<{ n: number }>();
+    return row ? row.n : 0;
   }
 
   async listNotes(
@@ -550,6 +608,10 @@ export class D1NoteStore implements NoteStore {
 
   async deleteSession(id: string): Promise<void> {
     await this.db.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
+  }
+
+  async deleteSessions(userId: string): Promise<void> {
+    await this.db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId).run();
   }
 
   async createToken(t: {

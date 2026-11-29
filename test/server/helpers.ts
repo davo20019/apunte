@@ -58,6 +58,7 @@ export async function testApp(opts?: { setupCode?: string | null; now?: () => nu
     files: new R2FileStore(env.FILES),
     setupCode: opts?.setupCode ?? null,
     now: nowFn,
+    hosted: null,
   };
 
   const app = createApp(deps);

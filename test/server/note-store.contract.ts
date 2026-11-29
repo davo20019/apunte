@@ -365,6 +365,82 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
       expect(await store.getOwnerId()).toBe(id1);
     });
 
+    it("a new owner is an active owner with no email and no bytes used", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      expect(await store.getUser(userId)).toEqual({
+        id: userId,
+        email: null,
+        plan: "owner",
+        status: "active",
+        paidUntil: null,
+        billingCustomerId: null,
+        billingSubId: null,
+        bytesUsed: 0,
+        lapsedAt: null,
+        createdAt: 1000,
+      });
+      expect(await store.getUser("no-such-user")).toBeNull();
+    });
+
+    it("ensureOwner stores a given email trimmed and lowercased", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000, " Me@Example.com ");
+      expect((await store.getUser(userId))?.email).toBe("me@example.com");
+      // A later call never rewrites the owner.
+      expect(await store.ensureOwner(2000, "other@example.com")).toBe(userId);
+      expect((await store.getUser(userId))?.email).toBe("me@example.com");
+    });
+
+    it("concurrent ensureOwner calls leave exactly one owner", async () => {
+      const store = await make();
+      const ids = await Promise.all(Array.from({ length: 8 }, () => store.ensureOwner(1000)));
+      expect(new Set(ids).size).toBe(1);
+    });
+
+    it("addBytes adds, never goes below zero, and returns the new total", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      expect(await store.addBytes(userId, 100)).toBe(100);
+      expect((await store.getUser(userId))?.bytesUsed).toBe(100);
+      expect(await store.addBytes(userId, -250)).toBe(0);
+      expect((await store.getUser(userId))?.bytesUsed).toBe(0);
+    });
+
+    it("20 concurrent addBytes(u, 1) total 20", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      await Promise.all(Array.from({ length: 20 }, () => store.addBytes(userId, 1)));
+      expect((await store.getUser(userId))?.bytesUsed).toBe(20);
+    });
+
+    it("countNotes ignores deleted notes and other users' notes", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const save = (uid: string, id: string) =>
+        store.saveNote(uid, { id, body: "# n", baseVersion: 0, actor: "owner", now: 1000 });
+      expect(await store.countNotes(userId)).toBe(0);
+      await save(userId, "00000000-0000-4000-8000-0000000000a1");
+      await save(userId, "00000000-0000-4000-8000-0000000000a2");
+      await save(userId, "00000000-0000-4000-8000-0000000000a3");
+      await save("other-user-id", "00000000-0000-4000-8000-0000000000b1");
+      await store.deleteNote(userId, "00000000-0000-4000-8000-0000000000a3", 2000);
+      expect(await store.countNotes(userId)).toBe(2);
+      expect(await store.countNotes("other-user-id")).toBe(1);
+    });
+
+    it("deleteSessions removes only that user's sessions", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      await store.createSession("s1", userId, 10000);
+      await store.createSession("s2", userId, 10000);
+      await store.createSession("s3", "other-user-id", 10000);
+      await store.deleteSessions(userId);
+      expect(await store.getSession("s1", 5000)).toBeNull();
+      expect(await store.getSession("s2", 5000)).toBeNull();
+      expect(await store.getSession("s3", 5000)).toEqual({ userId: "other-user-id" });
+    });
+
     it("passkey add/get/list/setCounter/delete round-trips publicKey bytes exactly", async () => {
       const store = await make();
       const userId = await store.ensureOwner(1000);

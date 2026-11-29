@@ -15,6 +15,7 @@ export default {
       files: new R2FileStore(env.FILES),
       setupCode: env.SETUP_CODE ?? null,
       now: () => Date.now(),
+      hosted: null,
     });
     return app.fetch(request);
   },
