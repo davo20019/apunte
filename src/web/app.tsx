@@ -3,6 +3,7 @@ import type { Note, NoteSummary } from "../server/types.js";
 import { api, type MeAccount, type MeResponse } from "./api.js";
 import { getCachedList, setCachedList } from "./cache.js";
 import { IconMark, IconPlus } from "./icons.js";
+import { passkeyOffer } from "./passkey.js";
 import { navigate, type Route, route } from "./router.js";
 import { resumeDrafts } from "./saver.js";
 import { Editor } from "./screens/Editor.js";
@@ -11,6 +12,7 @@ import { List } from "./screens/List.js";
 import { Login } from "./screens/Login.js";
 import { Recover } from "./screens/Recover.js";
 import { Settings } from "./screens/Settings.js";
+import { SignIn } from "./screens/SignIn.js";
 import { Welcome } from "./screens/Welcome.js";
 
 interface Auth {
@@ -35,7 +37,14 @@ function toAuth(me: MeResponse): Auth {
 
 // Screens that only exist in hosted mode; self-host treats their paths as unknown.
 function isHostedScreen(screen: Route["screen"]): boolean {
-  return screen === "join" || screen === "welcome" || screen === "finish" || screen === "recover";
+  return (
+    screen === "join" ||
+    screen === "welcome" ||
+    screen === "finish" ||
+    screen === "recover" ||
+    screen === "signin" ||
+    screen === "email-link"
+  );
 }
 
 function noteToSummary(note: Note): NoteSummary {
@@ -127,6 +136,8 @@ export function App() {
             onAuth ||
             cur === "join" ||
             cur === "recover" ||
+            cur === "signin" ||
+            cur === "email-link" ||
             (!me.hosted && isHostedScreen(cur))
           ) {
             navigate("/", { replace: true });
@@ -162,7 +173,7 @@ export function App() {
     if (auth.hosted) void api.me().then((me) => setAuth(toAuth(me)));
   };
 
-  // After a hosted sign-up, recovery or renewal: read the account again and open the notes.
+  // After a hosted sign-up, recovery, emailed sign-in or renewal: read the account again and open the notes.
   const handleHostedDone = async () => {
     try {
       const me = await api.me();
@@ -244,7 +255,18 @@ export function App() {
         />
       );
     }
-    if (!auth.signedIn) return current.screen === "join" ? <Join /> : <Recover />;
+    if (!auth.signedIn) {
+      if (current.screen === "join") return <Join />;
+      if (current.screen === "signin") {
+        return <SignIn token={current.token} onDone={() => void handleHostedDone()} />;
+      }
+      return (
+        <Recover
+          key={current.screen}
+          kind={current.screen === "email-link" ? "signin" : "recover"}
+        />
+      );
+    }
   }
 
   if (current.screen === "setup") {
@@ -308,6 +330,7 @@ export function App() {
               account: undefined,
             }));
             setNotes([]);
+            passkeyOffer.value = false;
             navigate("/login", { replace: true });
           }}
         />

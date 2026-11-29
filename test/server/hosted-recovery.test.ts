@@ -5,6 +5,7 @@ import {
   finishEmail,
   lapsedEmail,
   recoverEmail,
+  signinEmail,
   welcomeEmail,
 } from "../../src/server/hosted/emails.js";
 import { hashSecret } from "../../src/server/hosted/links.js";
@@ -46,6 +47,13 @@ describe("email copy", () => {
       recoverEmail("https://x.test/r?token=a&b"),
       "Get back into Apunte",
       "https://x.test/r?token=a&b",
+      "15 minutes",
+    ],
+    [
+      "signin",
+      signinEmail("https://x.test/s?token=a&b"),
+      "Sign in to Apunte",
+      "https://x.test/s?token=a&b",
       "15 minutes",
     ],
     [

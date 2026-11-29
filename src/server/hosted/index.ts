@@ -4,6 +4,7 @@ import type { Deps, Principal } from "../types.js";
 import { accountRoutes } from "./account-routes.js";
 import { billingRoutes } from "./billing-routes.js";
 import { recoveryRoutes } from "./recovery.js";
+import { signinRoutes } from "./signin.js";
 import { signupRoutes } from "./signup.js";
 
 // Everything that exists only when the install sells accounts. Mounted at
@@ -16,6 +17,7 @@ export function hostedRoutes(
   app.route("/", signupRoutes(deps));
   app.route("/", billingRoutes(deps));
   app.route("/", recoveryRoutes(deps));
+  app.route("/", signinRoutes(deps));
   app.route("/", accountRoutes(deps, verifier));
   return app;
 }

@@ -21,6 +21,10 @@ describe("router", () => {
     expect(parseRoute("/finish?token=t")).toEqual({ screen: "finish", token: "t" });
     expect(parseRoute("/finish")).toEqual({ screen: "finish", token: "" });
     expect(parseRoute("/recover")).toEqual({ screen: "recover" });
+    expect(parseRoute("/signin?token=t")).toEqual({ screen: "signin", token: "t" });
+    expect(parseRoute("/signin")).toEqual({ screen: "signin", token: "" });
+    expect(parseRoute("/signin/")).toEqual({ screen: "signin", token: "" });
+    expect(parseRoute("/email-link")).toEqual({ screen: "email-link" });
   });
 
   it("falls back to list for unknown paths or malformed note ids", () => {

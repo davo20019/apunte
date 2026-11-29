@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { NoteSummary } from "../../server/types.js";
 import { api, errorText } from "../api.js";
 import { IconClear, IconPlus, IconSearch, IconSettings, IconSparkle } from "../icons.js";
+import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
 import { navigate } from "../router.js";
 
 interface ListProps {
@@ -39,6 +40,43 @@ export function RenewBanner({ text }: { text?: string }) {
       <button type="button" class="btn" disabled={busy} onClick={() => void handleRenew()}>
         Renew
       </button>
+    </div>
+  );
+}
+
+/** Offered after a sign-in that used no passkey on this device. */
+function PasskeyBanner() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleAdd() {
+    setError(null);
+    setBusy(true);
+    try {
+      await addPasskey("This device");
+      passkeyOffer.value = false;
+    } catch (err) {
+      setError(
+        errorText(err, "") ||
+          (err instanceof Error && err.name === "NotAllowedError"
+            ? "The passkey wasn't created. Try again."
+            : "Could not add the passkey. Try again."),
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div class="banner passkey-banner" role="status">
+      <span>{error ?? "Sign in faster on this device."}</span>
+      <span class="banner-actions">
+        <button type="button" class="btn primary" disabled={busy} onClick={() => void handleAdd()}>
+          Add passkey
+        </button>
+        <button type="button" class="btn" disabled={busy} onClick={dismissPasskeyOffer}>
+          Not now
+        </button>
+      </span>
     </div>
   );
 }
@@ -201,6 +239,7 @@ export function List({
       </header>
 
       {lapsed && <RenewBanner />}
+      {passkeyOffer.value && <PasskeyBanner />}
 
       {notes.length === 0 ? (
         <div class="list-empty">

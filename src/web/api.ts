@@ -134,6 +134,8 @@ export const api = {
   claim: (token: string) =>
     json<{ email: string; kind: "finish" | "recover" }>("/api/hosted/claim", "POST", { token }),
   recover: (email: string) => json<{ ok: true }>("/api/hosted/recover", "POST", { email }),
+  signinLink: (email: string) => json<{ ok: true }>("/api/hosted/signin-link", "POST", { email }),
+  signin: (token: string) => json<{ ok: true }>("/api/hosted/signin", "POST", { token }),
   renew: () => json<{ url: string }>("/api/hosted/renew", "POST"),
   portal: () => json<{ url: string }>("/api/hosted/portal", "POST"),
   deleteAccount: (input: { challengeId: string; response: unknown }) =>

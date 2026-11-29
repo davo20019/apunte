@@ -2,7 +2,12 @@ import { useState } from "preact/hooks";
 import { api, errorCode, errorText } from "../api.js";
 import { AuthCard, NavLink } from "./Login.js";
 
-export function Recover() {
+interface RecoverProps {
+  /** `recover` mails a link to make a new passkey; `signin` mails a link that signs in once. */
+  kind?: "recover" | "signin";
+}
+
+export function Recover({ kind = "recover" }: RecoverProps) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -13,7 +18,8 @@ export function Recover() {
     setError(null);
     setBusy(true);
     try {
-      await api.recover(email.trim());
+      const trimmed = email.trim();
+      await (kind === "signin" ? api.signinLink(trimmed) : api.recover(trimmed));
       setSent(true);
     } catch (err) {
       // Only being slowed down or being offline is reported; every other answer
@@ -26,8 +32,9 @@ export function Recover() {
     }
   }
 
+  const ask = kind === "signin" ? "Email me a sign-in link" : "Lost your passkey?";
   return (
-    <AuthCard sub={sent ? "If that email has an account, we sent a link." : "Lost your passkey?"}>
+    <AuthCard sub={sent ? "If that email has an account, we sent a link." : ask}>
       {!sent && (
         <form onSubmit={handleSubmit}>
           <div class="field">

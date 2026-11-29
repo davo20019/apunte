@@ -53,6 +53,8 @@ const HOSTED_ROUTES: Record<string, "account" | "public" | "guard"> = {
   "POST /api/hosted/claim": "public",
   "POST /api/hosted/webhook": "public",
   "POST /api/hosted/recover": "public",
+  "POST /api/hosted/signin-link": "public",
+  "POST /api/hosted/signin": "public",
   "ALL /api/hosted/renew": "guard",
   "POST /api/hosted/renew": "account",
   "ALL /api/hosted/portal": "guard",
@@ -686,13 +688,23 @@ describe("hosted: user B cannot reach user A's account or billing", () => {
 
   it("no hosted answer to B carries A's data", async () => {
     const { w, b, aim } = await hostedPair();
-    for (const path of ["renew", "portal", "delete-account", "welcome", "claim", "recover"]) {
+    for (const path of [
+      "renew",
+      "portal",
+      "delete-account",
+      "welcome",
+      "claim",
+      "recover",
+      "signin-link",
+      "signin",
+    ]) {
       const res = await w.post(`/api/hosted/${path}`, aim, { cookie: b.cookie });
       const text = await res.text();
       expect(text).not.toContain(SECRET);
       expect(text).not.toContain("a@test.dev");
       expect(text).not.toContain("cus_a");
       expect(res.headers.getSetCookie().join(";")).not.toContain("apunte_claim");
+      expect(cookieFrom(res, "apunte_session")).toBe("");
     }
   });
 });

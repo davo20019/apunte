@@ -152,6 +152,14 @@ export function clearSessionCookie(c: Context): void {
   setCookie(c, SESSION_COOKIE_NAME, "", { ...cookieOptions, maxAge: 0 });
 }
 
+// A new signed-in session for userId: a random id in the cookie, only its hash stored.
+export async function startSession(deps: Deps, c: Context, userId: string): Promise<void> {
+  const plain = randomSessionId();
+  const hash = await hashToken(plain);
+  await deps.notes.createSession(hash, userId, deps.now() + SESSION_TTL_MS);
+  setCookie(c, SESSION_COOKIE_NAME, plain, { ...cookieOptions, maxAge: SESSION_TTL_MS / 1000 });
+}
+
 export async function verifyUserAssertion(
   deps: Deps,
   verifier: Verifier,
@@ -196,13 +204,6 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
       };
     };
   }>();
-
-  async function startSession(c: Context, userId: string) {
-    const plain = randomSessionId();
-    const hash = await hashToken(plain);
-    await deps.notes.createSession(hash, userId, deps.now() + SESSION_TTL_MS);
-    setCookie(c, SESSION_COOKIE_NAME, plain, { ...cookieOptions, maxAge: SESSION_TTL_MS / 1000 });
-  }
 
   async function storeChallenge(challenge: string) {
     const id = crypto.randomUUID();
@@ -426,7 +427,7 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
         await deps.notes.addPasskey(passkey);
       }
       if (registration.claimHash) clearSecretCookie(c, CLAIM_COOKIE);
-      if (registration.claimHash || registration.setup) await startSession(c, userId);
+      if (registration.claimHash || registration.setup) await startSession(deps, c, userId);
       if (firstClaim && user?.email) {
         // A welcome that fails to send must not undo a sign-up that worked.
         try {
@@ -446,7 +447,7 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     }
     const userId = sessionUserId ?? (await deps.notes.ensureOwner(deps.now()));
     await deps.notes.addPasskey({ ...verified, userId, name, createdAt: deps.now() });
-    if (!sessionUserId) await startSession(c, userId);
+    if (!sessionUserId) await startSession(deps, c, userId);
     return c.json({ ok: true, id: verified.id });
   });
 
@@ -508,7 +509,7 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
     });
     if (!verified) return c.json({ error: "unauthorized" }, 401);
     await deps.notes.setPasskeyCounter(passkey.id, verified.newCounter);
-    await startSession(c, passkey.userId);
+    await startSession(deps, c, passkey.userId);
     return c.json({ ok: true });
   });
 

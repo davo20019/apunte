@@ -112,7 +112,7 @@ It installs to a phone's home screen as a PWA. There is no native app.
 
 ### Login
 
-Passkeys only: fingerprint, face, or a security key. No passwords.
+Passkeys: fingerprint, face, or a security key. No passwords. Hosted mode also sends a one-time sign-in link by email, for a device without a passkey.
 
 In self-host mode, the first passkey is registered with a one-time setup code that the deployer sets as a secret. That person becomes the owner.
 
@@ -150,7 +150,7 @@ Integrations are optional and off unless configured. None is built yet. The firs
 | Users | One owner | Many, each fully separate |
 | Getting in | Setup code, then passkey | Pay, then passkey |
 | Billing | None | Yearly subscription |
-| Email | None | Finish setup, recovery, lapse notices |
+| Email | None | Finish setup, recovery, sign-in links, lapse notices |
 | Limits | None | Per-account caps and rate limits |
 | Lost passkey | New setup code | Emailed one-time link |
 | Extra services needed | None | A payment provider, an email service and a cron trigger |
@@ -177,9 +177,11 @@ The one piece shared by both modes is `src/server/account.ts`: it works out whet
 
 **Billing.** The provider renews the subscription and hosts the page for changing a card or cancelling. Apunte stores only the provider's customer and subscription ids and a paid-until date. Card details never touch Apunte. Webhooks are verified by signature, handled once (event ids are remembered) and may arrive in any order. A refund or chargeback lapses the account at once.
 
-**Links.** Finish-setup and recovery links are random tokens, single-use, with an expiry. Only their hashes are stored.
+**Links.** Finish-setup, recovery and sign-in links are random tokens, single-use, with an expiry. Only their hashes are stored.
 
 **Lost passkey.** The person asks for a link by email. The answer is the same whether or not the email has an account. The link lets them create a new passkey and signs out every session.
+
+**Sign-in by email.** On a device without a passkey, the person can ask for a sign-in link instead, with the same answer and limits as recovery. The link works once, for 15 minutes, and only when the button on the page is pressed, so a mail scanner opening it does nothing. It starts a session and changes nothing else: no passkey is added, no other session ends. Afterwards, and after a passkey sign-in from a phone or security key, the notes list offers to add a passkey for this device.
 
 **Lapsing.** When the paid year ends there are 14 days of grace, then the account is read-only: reading, searching and exporting still work, for the person and their agents; writing does not. Notes are never held hostage. Paying again at any point brings everything back. 90 days after lapsing, with an email when it lapses and another 7 days before the end, the account and its data are deleted.
 
@@ -189,9 +191,9 @@ The one piece shared by both modes is `src/server/account.ts`: it works out whet
 
 **Separation.** All users share one database and one bucket, scoped by user id. Files live under a per-user prefix. A test suite with two users (`test/server/separation.test.ts`) shows, for every route and every MCP tool, that neither can reach the other's notes, files, tokens or passkeys, and that lists, search and export never include them. An end-to-end test does the same through the real worker and a browser.
 
-**Limits.** 1 GB of files per paid account (note text is not counted), 10,000 notes, 10 agent tokens and 10 passkeys. Sign-in, recovery and checkout are rate-limited per IP, and recovery per email as well. These keep one account from running up the bill.
+**Limits.** 1 GB of files per paid account (note text is not counted), 10,000 notes, 10 agent tokens and 10 passkeys. Sign-in, recovery, sign-in links and checkout are rate-limited per IP, and recovery and sign-in links per email as well. These keep one account from running up the bill.
 
-**Email.** Four plain-text emails: finish setting up, recovery link, plan ended, deletion warning. No marketing, no tracking.
+**Email.** Six emails, each plain text with a simple HTML copy: welcome, finish setting up, recovery link, sign-in link, plan ended, deletion warning. No marketing, no tracking.
 
 ### Privacy
 
@@ -218,7 +220,8 @@ src/server/
     mailer.ts, cf-mailer.ts                 Mailer and its adapter
     fake-billing.ts                         stand-in for tests and local runs
     signup.ts, billing-routes.ts            checkout, welcome, claim, webhook, renew, portal
-    recovery.ts, account-routes.ts          lost passkey, delete account
+    recovery.ts, signin.ts                  lost passkey, emailed sign-in link
+    account-routes.ts                       delete account
     links.ts, rate-limit.ts, emails.ts      one-time links, limits, email text
     jobs.ts                                 what the cron trigger runs
     index.ts                                mounts the routes

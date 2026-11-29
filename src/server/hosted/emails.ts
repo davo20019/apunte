@@ -30,7 +30,7 @@ interface Content {
 const FOOTER =
   "Apunte: your notes, anywhere. You get this email because you have an Apunte account.";
 
-function escape(s: string): string {
+function escapeHtml(s: string): string {
   return s
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -49,24 +49,24 @@ function render(c: Content): Email {
   ].join("\n\n");
 
   const p = (s: string) =>
-    `<p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#1d1d1f">${escape(s)}</p>`;
+    `<p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#1d1d1f">${escapeHtml(s)}</p>`;
   const small = (s: string) =>
-    `<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#6e6e73">${escape(s)}</p>`;
+    `<p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:#6e6e73">${escapeHtml(s)}</p>`;
   const button = c.button
     ? `<p style="margin:24px 0">` +
-      `<a href="${escape(c.button.url)}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#1d1d1f;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none">${escape(c.button.label)}</a></p>` +
+      `<a href="${escapeHtml(c.button.url)}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#1d1d1f;color:#ffffff;font-size:15px;font-weight:600;text-decoration:none">${escapeHtml(c.button.label)}</a></p>` +
       small(`Or open this link: ${c.button.url}`)
     : "";
   const html = `<!doctype html><html><body style="margin:0;padding:0;background:#f5f5f7">
 <div style="max-width:520px;margin:0 auto;padding:32px 24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
 <div style="background:#ffffff;border-radius:14px;padding:28px 24px">
 <p style="margin:0 0 20px;font-size:13px;font-weight:600;letter-spacing:.02em;color:#6e6e73">Apunte</p>
-<h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;color:#1d1d1f">${escape(c.heading)}</h1>
+<h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;color:#1d1d1f">${escapeHtml(c.heading)}</h1>
 ${c.intro.map(p).join("\n")}
 ${button}
 ${(c.after ?? []).map(small).join("\n")}
 </div>
-<p style="margin:16px 4px 0;font-size:12px;line-height:1.5;color:#86868b">${escape(FOOTER)}</p>
+<p style="margin:16px 4px 0;font-size:12px;line-height:1.5;color:#86868b">${escapeHtml(FOOTER)}</p>
 </div></body></html>`;
 
   return { subject: c.subject, text, html };
@@ -95,6 +95,19 @@ export function recoverEmail(url: string): Email {
     button: { label: "Create a new passkey", url },
     after: [
       "This link works once and expires in 15 minutes. For your safety, every device signed in to your account will be signed out. Your notes are not touched.",
+      "If you didn't ask for this, ignore this email. Nothing changes.",
+    ],
+  });
+}
+
+export function signinEmail(url: string): Email {
+  return render({
+    subject: "Sign in to Apunte",
+    heading: "Sign in to Apunte",
+    intro: ["Use the button below to sign in. No passkey needed this time."],
+    button: { label: "Sign in", url },
+    after: [
+      "This link works once and expires in 15 minutes.",
       "If you didn't ask for this, ignore this email. Nothing changes.",
     ],
   });

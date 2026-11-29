@@ -10,7 +10,9 @@ export type Route =
   | { screen: "join" }
   | { screen: "welcome"; session: string }
   | { screen: "finish"; token: string }
-  | { screen: "recover" };
+  | { screen: "recover" }
+  | { screen: "signin"; token: string }
+  | { screen: "email-link" };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,6 +30,8 @@ export function parseRoute(urlOrPath: string): Route {
     return { screen: "welcome", session: url.searchParams.get("session") ?? "" };
   if (path === "/finish") return { screen: "finish", token: url.searchParams.get("token") ?? "" };
   if (path === "/recover") return { screen: "recover" };
+  if (path === "/signin") return { screen: "signin", token: url.searchParams.get("token") ?? "" };
+  if (path === "/email-link") return { screen: "email-link" };
 
   if (path.startsWith("/n/")) {
     const id = path.slice(3);

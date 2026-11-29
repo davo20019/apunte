@@ -1,13 +1,11 @@
-import type {
-  PublicKeyCredentialCreationOptionsJSON,
-  PublicKeyCredentialRequestOptionsJSON,
-} from "@simplewebauthn/browser";
+import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Scope, TokenInfo } from "../../server/types.js";
 import { ApiError, api, errorText, type MeAccount } from "../api.js";
 import { clearCache } from "../cache.js";
 import { clearAllDrafts } from "../drafts.js";
 import { IconBack, IconDownload, IconPlus } from "../icons.js";
+import { addPasskey } from "../passkey.js";
 import { navigate } from "../router.js";
 import { RenewBanner } from "./List.js";
 
@@ -71,12 +69,7 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
     setError(null);
     setBusy(true);
     try {
-      const { challengeId, options } = await api.registerOptions({ name: trimmed });
-      const { startRegistration } = await import("@simplewebauthn/browser");
-      const response = await startRegistration({
-        optionsJSON: options as PublicKeyCredentialCreationOptionsJSON,
-      });
-      await api.registerVerify({ challengeId, name: trimmed, response });
+      await addPasskey(trimmed);
       setPasskeyName("");
       setAddingPasskey(false);
       await refresh();

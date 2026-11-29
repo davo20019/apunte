@@ -1,6 +1,6 @@
 import type { User } from "../types.js";
 
-export type LinkKind = "checkout" | "claim" | "finish" | "recover";
+export type LinkKind = "checkout" | "claim" | "finish" | "recover" | "signin";
 
 export interface Link {
   userId: string | null;

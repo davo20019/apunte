@@ -6,13 +6,14 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, api, errorText } from "../api.js";
 import { IconKey, IconMark } from "../icons.js";
+import { maybeOfferPasskey } from "../passkey.js";
 import { navigate } from "../router.js";
 
 interface LoginProps {
   mode: "login" | "setup";
   initialCode?: string | null;
   hasOwner: boolean;
-  /** Hosted mode adds the buy button and recovery link, and asks the owner for an email. */
+  /** Hosted mode adds the buy button and email links, and asks the owner for an email. */
   hosted?: boolean;
   priceLabel?: string;
   onSignedIn: () => void;
@@ -117,6 +118,8 @@ export function Login({ mode, initialCode, hasOwner, hosted, priceLabel, onSigne
         optionsJSON: options as PublicKeyCredentialRequestOptionsJSON,
       });
       await api.loginVerify({ challengeId, response });
+      // A phone over QR or a security key: this device has no passkey of its own yet.
+      if (response.authenticatorAttachment === "cross-platform") await maybeOfferPasskey();
       onSignedIn();
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
@@ -233,7 +236,8 @@ export function Login({ mode, initialCode, hasOwner, hosted, priceLabel, onSigne
           </p>
         )}
         {hosted ? (
-          <p class="auth-switch">
+          <p class="auth-switch auth-links">
+            <NavLink to="/email-link">Email me a sign-in link</NavLink>
             <NavLink to="/recover">Lost your passkey?</NavLink>
           </p>
         ) : (

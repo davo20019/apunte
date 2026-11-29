@@ -103,5 +103,17 @@ test("hosted: owner setup, paid sign-up, and two accounts that never see each ot
   await expect(page.getByRole("link", { name: "Sign in." })).toBeVisible();
   await expect(page).toHaveURL(/\/join$/);
 
+  // 5. Asking for an emailed sign-in link. The fake mailer can't be read from
+  // here, so this stops at the answer, and a bad link shows the expired screen.
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Email me a sign-in link" }).click();
+  await page.getByLabel("Your email").fill("buyer@example.com");
+  await page.getByRole("button", { name: "Send link" }).click();
+  await expect(page.getByText("If that email has an account, we sent a link.")).toBeVisible();
+  await page.goto("/signin?token=not-a-real-token");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText("This link has expired or was already used.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Email me a new link" })).toBeVisible();
+
   await Promise.all([owner.context.close(), buyer.context.close(), visitor.close()]);
 });
