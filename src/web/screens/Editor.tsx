@@ -3,6 +3,7 @@ import type { Note } from "../../server/types.js";
 import { ApiError, api } from "../api.js";
 import { dropCachedNote, getCachedNote, setCachedNote } from "../cache.js";
 import { clearDraft, loadDraft } from "../drafts.js";
+import { IconBack, IconEdit, IconEye, IconMore, IconSparkle, IconTrash } from "../icons.js";
 import { renderSafeMarkdown } from "../markdown.js";
 import { navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
@@ -12,6 +13,15 @@ interface EditorProps {
   onSaved: (note: Note) => void;
   onDeleted: (id: string) => void;
   onConflictCreated: (noteId: string) => void;
+}
+
+function previewTitle(body: string): string {
+  for (const line of body.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const stripped = line.replace(/^[#\s]+/, "").trim();
+    return stripped ? stripped.slice(0, 60) : "Untitled";
+  }
+  return "Untitled";
 }
 
 export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProps) {
@@ -26,6 +36,7 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
   const saverRef = useRef<ReturnType<typeof createSaver> | null>(null);
   const latestVersionRef = useRef(0);
   const deletingRef = useRef(false);
+  const caretRef = useRef<{ start: number; end: number; scrollTop: number } | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -46,10 +57,12 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
         const res = await api.put(targetId, nextBody, version);
         if (res.ok) {
           void setCachedNote(res.note);
-          if (targetId === noteId && saverRef.current === saver) {
+          if (targetId === noteId && !deletingRef.current) {
             latestVersionRef.current = Math.max(latestVersionRef.current, res.note.version);
             setAgentTag(res.note.updatedBy !== "owner" ? res.note.updatedBy : null);
             onSavedRef.current(res.note);
+          } else if (targetId !== noteId) {
+            onConflictCreatedRef.current(targetId);
           }
         }
         return res;
@@ -57,15 +70,17 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
       newId: () => crypto.randomUUID(),
       onStatus: (s) => setStatus(s),
       onConflict: (copy, server, hasNewerEdit) => {
-        onConflictCreatedRef.current(copy.id);
         if (server.deletedAt !== null) {
-          saver.dispose();
+          void dropCachedNote(noteId);
+          onConflictCreatedRef.current(copy.id);
           navigate(`/n/${copy.id}`, { replace: true });
           return;
         }
         latestVersionRef.current = Math.max(latestVersionRef.current, server.version);
         void setCachedNote(server);
-        if (!hasNewerEdit) setBody(server.body);
+        if (!hasNewerEdit) {
+          setBody(server.body);
+        }
         setAgentTag(server.updatedBy !== "owner" ? server.updatedBy : null);
         setConflict(copy);
         onSavedRef.current(server);
@@ -77,8 +92,9 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
 
   useEffect(() => {
     let cancelled = false;
-    latestVersionRef.current = 0;
     deletingRef.current = false;
+    latestVersionRef.current = 0;
+    caretRef.current = null;
     setPreview(false);
     setPreviewHtml("");
     setConflict(null);
@@ -100,13 +116,7 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
     async function load() {
       if (!draft) {
         const cached = await getCachedNote(id);
-        if (
-          !cancelled &&
-          !deletingRef.current &&
-          cached &&
-          !loadDraft(id) &&
-          cached.version >= latestVersionRef.current
-        ) {
+        if (!cancelled && cached && !loadDraft(id) && cached.version >= latestVersionRef.current) {
           latestVersionRef.current = cached.version;
           setBody(cached.body);
           setAgentTag(cached.updatedBy !== "owner" ? cached.updatedBy : null);
@@ -115,16 +125,18 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
       }
       try {
         const remote = await api.get(id);
-        if (cancelled || deletingRef.current) return;
-        if (!loadDraft(id) && remote.version >= latestVersionRef.current) {
-          latestVersionRef.current = remote.version;
+        if (cancelled) return;
+        if (remote.version >= latestVersionRef.current) {
           void setCachedNote(remote);
           setAgentTag(remote.updatedBy !== "owner" ? remote.updatedBy : null);
+        }
+        if (!loadDraft(id) && remote.version >= latestVersionRef.current) {
+          latestVersionRef.current = remote.version;
           setBody(remote.body);
           buildSaver(id, remote.version);
         }
       } catch (err) {
-        if (cancelled || deletingRef.current) return;
+        if (cancelled) return;
         if (
           err instanceof ApiError &&
           err.status === 404 &&
@@ -155,6 +167,41 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
     };
   }, [id]);
 
+  // Toggle Preview via Cmd/Ctrl+Shift+P
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        togglePreview();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  function togglePreview() {
+    if (!preview && textareaRef.current) {
+      caretRef.current = {
+        start: textareaRef.current.selectionStart,
+        end: textareaRef.current.selectionEnd,
+        scrollTop: textareaRef.current.scrollTop,
+      };
+    }
+    setPreview((p) => !p);
+  }
+
+  // Restore caret and scroll position when returning from Preview to Edit
+  useEffect(() => {
+    if (preview) return;
+    const saved = caretRef.current;
+    const ta = textareaRef.current;
+    if (!saved || !ta) return;
+    ta.focus();
+    ta.setSelectionRange(saved.start, saved.end);
+    ta.scrollTop = saved.scrollTop;
+    caretRef.current = null;
+  }, [preview]);
+
   useEffect(() => {
     if (!preview) return;
     let cancelled = false;
@@ -177,7 +224,7 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
       const btn = menuBtnRef.current;
       if (!btn) return;
       const r = btn.getBoundingClientRect();
-      const menuW = menu.offsetWidth || 168;
+      const menuW = menu.offsetWidth || 184;
       const left = Math.max(8, Math.min(r.right - menuW, window.innerWidth - menuW - 8));
       menu.style.left = `${left}px`;
       menu.style.top = `${r.bottom + 6}px`;
@@ -233,8 +280,8 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
     setDeleting(true);
     try {
       const saver = saverRef.current;
-      saver?.dispose();
       saverRef.current = null;
+      saver?.dispose();
       await saver?.waitIdle();
       try {
         await api.remove(id);
@@ -267,6 +314,10 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
     return () => el.removeEventListener("click", onClick);
   }, [preview]);
 
+  const statusState =
+    status === "Not saved — retrying" ? "error" : status === "Saving" ? "saving" : "saved";
+  const noteTitle = previewTitle(body);
+
   return (
     <main class="pane-detail">
       <header class="topbar">
@@ -276,14 +327,21 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
           aria-label="Back to list"
           onClick={() => navigate("/")}
         >
-          ‹
+          <IconBack />
         </button>
         {agentTag && (
-          <span class="settings-row-meta" style={{ paddingLeft: "8px" }}>
-            ✦ Edited by agent
+          <span class="editor-pill">
+            <IconSparkle size={12} class="agent-mark" />
+            Edited by agent
           </span>
         )}
         <div class="topbar-spacer" />
+        {preview && (
+          <button type="button" class="editor-pill-btn" onClick={togglePreview}>
+            <IconEdit size={15} />
+            Edit
+          </button>
+        )}
         <button
           ref={menuBtnRef}
           id="editor-menu-trigger"
@@ -293,7 +351,7 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
           aria-haspopup="menu"
           popovertarget="editor-menu"
         >
-          ···
+          <IconMore />
         </button>
         <div ref={menuRef} id="editor-menu" popover="auto" class="menu-popover">
           <div
@@ -308,18 +366,21 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
               class="menu-item"
               onClick={() => {
                 closeMenu();
-                setPreview((p) => !p);
+                togglePreview();
               }}
             >
-              {preview ? "Edit" : "Preview"}
+              {preview ? <IconEdit /> : <IconEye />}
+              <span>{preview ? "Edit" : "Preview"}</span>
             </button>
+            <hr class="menu-sep" />
             <button
               type="button"
               role="menuitem"
               class="menu-item danger"
               onClick={openDeleteConfirm}
             >
-              Delete
+              <IconTrash />
+              <span>Delete</span>
             </button>
           </div>
         </div>
@@ -367,21 +428,26 @@ export function Editor({ id, onSaved, onDeleted, onConflictCreated }: EditorProp
             }}
           />
         )}
-        <div class="save-status" aria-live="polite">
-          {status}
+        <div class="save-status" data-state={statusState} aria-live="polite">
+          {status && (
+            <>
+              <span class="status-dot" aria-hidden="true" />
+              <span>{status}</span>
+            </>
+          )}
         </div>
       </div>
 
       <dialog ref={dialogRef} aria-labelledby="delete-dialog-title" onClose={handleDialogClose}>
         <h1 id="delete-dialog-title" class="dialog-title">
-          Delete this note?
+          Delete “{noteTitle}”?
         </h1>
-        <p>This removes the note from your list.</p>
+        <p class="dialog-body">This removes the note from your list.</p>
         <form method="dialog" class="dialog-actions">
           <button type="submit" value="cancel" class="btn" autofocus>
             Cancel
           </button>
-          <button type="submit" value="delete" class="btn danger">
+          <button type="submit" value="delete" class="btn danger-solid">
             Delete
           </button>
         </form>

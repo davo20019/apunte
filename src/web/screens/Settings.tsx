@@ -4,6 +4,7 @@ import type { Scope, TokenInfo } from "../../server/types.js";
 import { ApiError, api } from "../api.js";
 import { clearCache } from "../cache.js";
 import { clearAllDrafts } from "../drafts.js";
+import { IconBack, IconDownload, IconPlus } from "../icons.js";
 import { navigate } from "../router.js";
 
 interface SettingsProps {
@@ -28,6 +29,8 @@ function formatDate(ts: number | null): string {
 export function Settings({ onSignedOut }: SettingsProps) {
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
+  const [addingPasskey, setAddingPasskey] = useState(false);
+  const [addingToken, setAddingToken] = useState(false);
   const [passkeyName, setPasskeyName] = useState("");
   const [tokenName, setTokenName] = useState("");
   const [tokenScope, setTokenScope] = useState<Scope>("read");
@@ -60,6 +63,7 @@ export function Settings({ onSignedOut }: SettingsProps) {
       });
       await api.registerVerify({ challengeId, name: trimmed, response });
       setPasskeyName("");
+      setAddingPasskey(false);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add passkey.");
@@ -93,6 +97,7 @@ export function Settings({ onSignedOut }: SettingsProps) {
       setNewTokenPlain(created.token);
       setCopied(false);
       setTokenName("");
+      setAddingToken(false);
       await refresh();
     } catch {
       setError("Could not create token.");
@@ -135,130 +140,206 @@ export function Settings({ onSignedOut }: SettingsProps) {
 
   return (
     <main class="pane-detail">
-      <header class="topbar">
+      <header class="topbar topbar-settings">
         <button
           type="button"
           class="icon-btn"
           aria-label="Back to notes"
           onClick={() => navigate("/")}
         >
-          ‹
+          <IconBack />
         </button>
-        <span style={{ fontWeight: 600 }}>Settings</span>
+        <span class="topbar-title">Settings</span>
       </header>
 
       <div class="settings-screen">
         {error && (
-          <p class="error-text" role="alert" style={{ marginBottom: "16px" }}>
+          <p class="error-text" role="alert" style={{ marginBottom: "18px" }}>
             {error}
           </p>
         )}
 
-        <section class="settings-section">
-          <h2>Passkeys</h2>
-          {passkeys.map((pk) => (
-            <div class="settings-row" key={pk.id}>
-              <div>
-                <div>{pk.name}</div>
-                <div class="settings-row-meta">Added {formatDate(pk.createdAt)}</div>
-              </div>
-              <button
-                type="button"
-                class="btn danger"
-                disabled={passkeys.length <= 1}
-                onClick={() => void handleRemovePasskey(pk.id)}
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-          <form class="inline-form" onSubmit={handleAddPasskey}>
-            <input
-              class="input"
-              type="text"
-              placeholder="Passkey name"
-              aria-label="New passkey name"
-              value={passkeyName}
-              onInput={(e) => setPasskeyName(e.currentTarget.value)}
-              required
-            />
-            <button type="submit" class="btn" disabled={busy}>
-              Add passkey
-            </button>
-          </form>
-        </section>
-
-        <section class="settings-section">
-          <h2>Agent tokens</h2>
-          {tokens.map((tok) => (
-            <div class="settings-row" key={tok.id}>
-              <div>
+        <section class="settings-group" aria-labelledby="sec-passkeys">
+          <h2 id="sec-passkeys" class="settings-group-label">
+            Passkeys
+          </h2>
+          <div class="settings-card">
+            {passkeys.map((pk) => (
+              <div class="settings-row" key={pk.id}>
                 <div>
-                  {tok.name}{" "}
-                  <span class="settings-row-meta">
-                    · {tok.scope === "write" ? "read & write" : "read-only"}
-                    {tok.revokedAt ? " · revoked" : ""}
-                  </span>
+                  <div class="settings-row-title">{pk.name}</div>
+                  <div class="settings-row-meta">Added {formatDate(pk.createdAt)}</div>
                 </div>
-                <div class="settings-row-meta">Last used {formatDate(tok.lastUsedAt)}</div>
-              </div>
-              {!tok.revokedAt && (
                 <button
                   type="button"
-                  class="btn danger"
-                  onClick={() => void handleRevokeToken(tok.id)}
+                  class="btn text-danger"
+                  disabled={passkeys.length <= 1}
+                  onClick={() => void handleRemovePasskey(pk.id)}
                 >
-                  Revoke
+                  Remove
                 </button>
-              )}
-            </div>
-          ))}
-          <form class="inline-form" onSubmit={handleCreateToken}>
-            <input
-              class="input"
-              type="text"
-              placeholder="Token name"
-              aria-label="Token name"
-              value={tokenName}
-              onInput={(e) => setTokenName(e.currentTarget.value)}
-              required
-            />
-            <select
-              class="select"
-              aria-label="Token scope"
-              value={tokenScope}
-              onChange={(e) => setTokenScope(e.currentTarget.value as Scope)}
-            >
-              <option value="read">Read-only</option>
-              <option value="write">Read &amp; write</option>
-            </select>
-            <button type="submit" class="btn primary" disabled={busy}>
-              Create
-            </button>
-          </form>
-          {newTokenPlain && (
-            <div class="token-reveal" role="status">
-              <div>Copy this token now — it will not be shown again.</div>
-              <code class="token-code">{newTokenPlain}</code>
-              <button type="button" class="btn" onClick={() => void handleCopy()}>
-                {copied ? "Copied" : "Copy token"}
+              </div>
+            ))}
+            {addingPasskey ? (
+              <form class="settings-form" onSubmit={handleAddPasskey}>
+                <input
+                  class="input"
+                  type="text"
+                  placeholder="Passkey name"
+                  aria-label="New passkey name"
+                  value={passkeyName}
+                  onInput={(e) => setPasskeyName(e.currentTarget.value)}
+                  required
+                />
+                <div class="settings-form-actions">
+                  <button
+                    type="button"
+                    class="btn ghost"
+                    onClick={() => {
+                      setAddingPasskey(false);
+                      setPasskeyName("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" class="btn primary" disabled={busy}>
+                    {busy ? "Adding…" : "Add passkey"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                class="settings-action-row"
+                onClick={() => setAddingPasskey(true)}
+              >
+                <span>Add passkey</span>
+                <IconPlus size={18} />
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </section>
 
-        <section class="settings-section">
-          <h2>Export</h2>
-          <a class="btn" href="/api/export" download="apunte-export.zip">
-            Download all notes (.zip)
-          </a>
+        <section class="settings-group" aria-labelledby="sec-tokens">
+          <h2 id="sec-tokens" class="settings-group-label">
+            Agent tokens
+          </h2>
+          <div class="settings-card">
+            {tokens.map((tok) => (
+              <div class="settings-row" key={tok.id}>
+                <div>
+                  <div class="settings-row-title">
+                    {tok.name}{" "}
+                    <span class="settings-row-meta">
+                      · {tok.scope === "write" ? "read & write" : "read-only"}
+                      {tok.revokedAt ? " · revoked" : ""}
+                    </span>
+                  </div>
+                  <div class="settings-row-meta">Last used {formatDate(tok.lastUsedAt)}</div>
+                </div>
+                {!tok.revokedAt && (
+                  <button
+                    type="button"
+                    class="btn text-danger"
+                    onClick={() => void handleRevokeToken(tok.id)}
+                  >
+                    Revoke
+                  </button>
+                )}
+              </div>
+            ))}
+            {newTokenPlain && (
+              <div class="token-reveal" role="status">
+                <div>Copy this token now — it won’t be shown again.</div>
+                <code class="token-code">{newTokenPlain}</code>
+                <button type="button" class="btn primary" onClick={() => void handleCopy()}>
+                  {copied ? "Copied" : "Copy token"}
+                </button>
+              </div>
+            )}
+            {addingToken ? (
+              <form class="settings-form" onSubmit={handleCreateToken}>
+                <input
+                  class="input"
+                  type="text"
+                  placeholder="Token name"
+                  aria-label="Token name"
+                  value={tokenName}
+                  onInput={(e) => setTokenName(e.currentTarget.value)}
+                  required
+                />
+                <fieldset class="segmented" aria-label="Token scope">
+                  <button
+                    type="button"
+                    class="segmented-btn"
+                    aria-pressed={tokenScope === "read"}
+                    onClick={() => setTokenScope("read")}
+                  >
+                    Read-only
+                  </button>
+                  <button
+                    type="button"
+                    class="segmented-btn"
+                    aria-pressed={tokenScope === "write"}
+                    onClick={() => setTokenScope("write")}
+                  >
+                    Read &amp; write
+                  </button>
+                </fieldset>
+                <div class="settings-form-actions">
+                  <button
+                    type="button"
+                    class="btn ghost"
+                    onClick={() => {
+                      setAddingToken(false);
+                      setTokenName("");
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" class="btn primary" disabled={busy}>
+                    {busy ? "Creating…" : "Create token"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                class="settings-action-row"
+                onClick={() => setAddingToken(true)}
+              >
+                <span>Create agent token</span>
+                <IconPlus size={18} />
+              </button>
+            )}
+          </div>
         </section>
 
-        <section class="settings-section">
-          <h2>Account</h2>
-          <button type="button" class="btn danger" onClick={() => void handleSignOut()}>
-            Sign out
-          </button>
+        <section class="settings-group" aria-labelledby="sec-data">
+          <h2 id="sec-data" class="settings-group-label">
+            Export
+          </h2>
+          <div class="settings-card">
+            <a class="settings-action-row" href="/api/export" download="apunte-export.zip">
+              <span>Download all notes (.zip)</span>
+              <IconDownload />
+            </a>
+          </div>
+        </section>
+
+        <section class="settings-group" aria-labelledby="sec-account">
+          <h2 id="sec-account" class="settings-group-label">
+            Account
+          </h2>
+          <div class="settings-card">
+            <button
+              type="button"
+              class="settings-action-row danger"
+              onClick={() => void handleSignOut()}
+            >
+              <span>Sign out</span>
+            </button>
+          </div>
         </section>
       </div>
     </main>

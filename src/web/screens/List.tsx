@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { NoteSummary } from "../../server/types.js";
+import { IconClear, IconPlus, IconSearch, IconSettings, IconSparkle } from "../icons.js";
 import { navigate } from "../router.js";
 
 interface ListProps {
@@ -37,6 +38,8 @@ export function List({
   onLoadMore,
 }: ListProps) {
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -50,35 +53,118 @@ export function List({
     return () => observer.disconnect();
   }, [hasMore, onLoadMore]);
 
+  // Global keyboard shortcuts: Cmd/Ctrl+K or "/" focuses search; Alt+N creates a new note.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        navigate("/new");
+        return;
+      }
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && tag !== "INPUT" && tag !== "TEXTAREA") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function handleSearchKeyDown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      if (query) {
+        e.preventDefault();
+        onQueryChange("");
+      } else {
+        searchRef.current?.blur();
+      }
+    } else if (e.key === "ArrowDown" && notes.length > 0) {
+      e.preventDefault();
+      const firstLink = listRef.current?.querySelector<HTMLAnchorElement>(".note-row");
+      firstLink?.focus();
+    }
+  }
+
+  function handleListKeyDown(e: KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const rows = Array.from(
+      listRef.current?.querySelectorAll<HTMLAnchorElement>(".note-row") ?? [],
+    );
+    const idx = rows.indexOf(document.activeElement as HTMLAnchorElement);
+    if (idx < 0) return;
+    e.preventDefault();
+    if (e.key === "ArrowDown") {
+      rows[Math.min(idx + 1, rows.length - 1)]?.focus();
+    } else if (idx === 0) {
+      searchRef.current?.focus();
+    } else {
+      rows[idx - 1]?.focus();
+    }
+  }
+
   return (
     <aside class="pane-list" aria-label="Notes">
-      <header class="topbar">
-        <input
-          class="search-input"
-          type="search"
-          placeholder="Search"
-          aria-label="Search notes"
-          value={query}
-          onInput={(e) => onQueryChange(e.currentTarget.value)}
-        />
-        <button
-          type="button"
-          class="icon-btn"
-          aria-label="Settings"
-          title="Settings"
-          onClick={() => navigate("/settings")}
-        >
-          ⚙
-        </button>
-        <button
-          type="button"
-          class="icon-btn accent"
-          aria-label="New note"
-          title="New note"
-          onClick={() => navigate("/new")}
-        >
-          +
-        </button>
+      <header class="topbar topbar-list">
+        <div class="list-header-row">
+          <h1 class="list-heading">Notes</h1>
+          <div class="list-header-actions">
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => navigate("/settings")}
+            >
+              <IconSettings />
+            </button>
+            <button
+              type="button"
+              class="icon-btn primary-action"
+              aria-label="New note"
+              title="New note (Alt+N)"
+              onClick={() => navigate("/new")}
+            >
+              <IconPlus />
+            </button>
+          </div>
+        </div>
+        <div class="search-wrap">
+          <IconSearch class="search-icon" />
+          <input
+            ref={searchRef}
+            class="search-input"
+            type="search"
+            placeholder="Search"
+            aria-label="Search notes"
+            value={query}
+            onInput={(e) => onQueryChange(e.currentTarget.value)}
+            onKeyDown={handleSearchKeyDown}
+          />
+          {query ? (
+            <button
+              type="button"
+              class="search-clear"
+              aria-label="Clear search"
+              onClick={() => {
+                onQueryChange("");
+                searchRef.current?.focus();
+              }}
+            >
+              <IconClear />
+            </button>
+          ) : (
+            <span class="search-kbd" aria-hidden="true">
+              ⌘K
+            </span>
+          )}
+        </div>
       </header>
 
       {notes.length === 0 ? (
@@ -86,12 +172,11 @@ export function List({
           {loading ? "Loading…" : query.trim() ? "No matching notes." : "No notes yet."}
         </div>
       ) : (
-        <ul class="note-list">
+        <ul ref={listRef} class="note-list" onKeyDown={handleListKeyDown}>
           {notes.map((note) => {
             const isAgent = note.updatedBy !== "owner";
-            const subText = note.path ?? note.snippet;
             return (
-              <li key={note.id}>
+              <li class="note-list-item" key={note.id}>
                 <a
                   class="note-row"
                   href={`/n/${note.id}`}
@@ -104,20 +189,29 @@ export function List({
                 >
                   <div class="note-row-top">
                     <span class="note-row-title">{note.title}</span>
-                    {isAgent && (
-                      <span
-                        class="agent-mark"
-                        role="img"
-                        title="Last edited by an agent"
-                        aria-label="Edited by an agent"
-                      >
-                        ✦
-                      </span>
-                    )}
+                    <span class="note-row-meta">
+                      {isAgent && (
+                        <span
+                          class="agent-mark"
+                          role="img"
+                          title="Last edited by an agent"
+                          aria-label="Edited by an agent"
+                        >
+                          <IconSparkle />
+                        </span>
+                      )}
+                      <span>{formatRelativeTime(note.updatedAt)}</span>
+                    </span>
                   </div>
                   <div class="note-row-sub">
-                    <span class="note-row-snippet">{subText || "\u00A0"}</span>
-                    <span class="note-row-time">{formatRelativeTime(note.updatedAt)}</span>
+                    {note.path ? (
+                      <>
+                        <span class="note-row-path">{note.path}</span>
+                        {note.snippet ? ` · ${note.snippet}` : ""}
+                      </>
+                    ) : (
+                      note.snippet || "\u00A0"
+                    )}
                   </div>
                 </a>
               </li>

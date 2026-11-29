@@ -4,6 +4,7 @@ import type {
 } from "@simplewebauthn/browser";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, api } from "../api.js";
+import { IconKey, IconMark } from "../icons.js";
 import { navigate } from "../router.js";
 
 interface LoginProps {
@@ -84,8 +85,11 @@ export function Login({ mode, initialCode, hasOwner, onSignedIn }: LoginProps) {
     return (
       <main class="auth-screen">
         <div class="auth-card">
+          <div class="auth-mark">
+            <IconMark size={44} />
+          </div>
           <h1 class="auth-title">Apunte</h1>
-          <p class="auth-sub">Register a passkey to set up your notes.</p>
+          <p class="auth-sub">Register a passkey to get started.</p>
           <form onSubmit={handleSetup}>
             <div class="field">
               <label for="setup-code">Setup code</label>
@@ -110,8 +114,9 @@ export function Login({ mode, initialCode, hasOwner, onSignedIn }: LoginProps) {
                 required
               />
             </div>
-            <button type="submit" class="btn primary" disabled={busy}>
-              {busy ? "Creating passkey…" : "Create passkey"}
+            <button type="submit" class="btn primary auth-btn" disabled={busy}>
+              <IconKey />
+              <span>{busy ? "Creating passkey…" : "Create passkey"}</span>
             </button>
           </form>
           {error && (
@@ -140,10 +145,14 @@ export function Login({ mode, initialCode, hasOwner, onSignedIn }: LoginProps) {
   return (
     <main class="auth-screen">
       <div class="auth-card">
+        <div class="auth-mark">
+          <IconMark size={44} />
+        </div>
         <h1 class="auth-title">Apunte</h1>
-        <p class="auth-sub">Plain markdown notes.</p>
-        <button type="button" class="btn primary" disabled={busy} onClick={handleLogin}>
-          {busy ? "Signing in…" : "Sign in with passkey"}
+        <p class="auth-sub">Your notes, anywhere.</p>
+        <button type="button" class="btn primary auth-btn" disabled={busy} onClick={handleLogin}>
+          <IconKey />
+          <span>{busy ? "Signing in…" : "Sign in with passkey"}</span>
         </button>
         {error && (
           <p class="error-text" role="alert">
@@ -158,7 +167,7 @@ export function Login({ mode, initialCode, hasOwner, onSignedIn }: LoginProps) {
               navigate("/setup");
             }}
           >
-            Register with a setup code
+            Use a setup code
           </a>
         </p>
       </div>

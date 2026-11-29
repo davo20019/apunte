@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, NoteSummary } from "../server/types.js";
 import { api } from "./api.js";
 import { getCachedList, setCachedList } from "./cache.js";
+import { IconMark, IconPlus } from "./icons.js";
 import { navigate, route } from "./router.js";
 import { resumeDrafts } from "./saver.js";
 import { Editor } from "./screens/Editor.js";
@@ -228,7 +229,14 @@ export function App() {
         />
       ) : (
         <main class="pane-detail">
-          <div class="detail-empty">Select a note or tap + to start writing.</div>
+          <div class="detail-empty">
+            <IconMark size={44} />
+            <div>Select a note or start a new one.</div>
+            <button type="button" class="btn text-accent" onClick={() => navigate("/new")}>
+              <IconPlus size={17} />
+              <span>New note</span>
+            </button>
+          </div>
         </main>
       )}
     </div>
