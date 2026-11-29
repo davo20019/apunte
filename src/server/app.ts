@@ -1,13 +1,18 @@
 import { Hono } from "hono";
+import { passkeyRoutes, type Verifier } from "./auth/passkeys.js";
 import { tokenRoutes } from "./auth/tokens.js";
 import { exportRoutes } from "./routes/export.js";
 import { filesRoutes } from "./routes/files.js";
 import { notesRoutes } from "./routes/notes.js";
 import type { Deps, Principal } from "./types.js";
 
-export function createApp(deps: Deps): Hono<{ Variables: { principal: Principal } }> {
+export function createApp(
+  deps: Deps,
+  opts?: { verifier?: Verifier },
+): Hono<{ Variables: { principal: Principal } }> {
   const app = new Hono<{ Variables: { principal: Principal } }>();
 
+  app.route("/api/auth", passkeyRoutes(deps, opts?.verifier));
   app.route("/api/tokens", tokenRoutes(deps));
   app.route("/api/notes", notesRoutes(deps));
   app.route("/api/export", exportRoutes(deps));
