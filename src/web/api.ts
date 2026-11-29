@@ -107,6 +107,35 @@ export const api = {
     return { ok: true, note: data as Note };
   },
   remove: (id: string) => empty(notePath(id), "DELETE"),
+  /** Creates an imported note with its folder, source and dates; "exists" when it is already there. */
+  async importNote(
+    id: string,
+    input: {
+      body: string;
+      version: 0;
+      path: string | null;
+      source: string;
+      sourceRef: string;
+      createdAt?: number;
+      updatedAt?: number;
+    },
+  ): Promise<"created" | "exists"> {
+    const response = await request(notePath(id), "PUT", input);
+    const data = await readBody(response);
+    if (response.status === 409) return "exists";
+    if (!response.ok) throw new ApiError(response.status, data);
+    return "created";
+  },
+  async putFile(key: string, data: Uint8Array, contentType: string): Promise<void> {
+    const response = await fetch(`/api/files/${key}`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": contentType },
+      body: data as Uint8Array<ArrayBuffer>,
+    });
+    const body = await readBody(response);
+    if (!response.ok) throw new ApiError(response.status, body);
+  },
   registerOptions: (input: { setupCode?: string; name: string; email?: string }) =>
     json<{ challengeId: string; options: unknown }>("/api/auth/register/options", "POST", input),
   registerVerify: (input: {

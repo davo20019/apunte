@@ -107,7 +107,8 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       now: deps.now(),
     };
 
-    if (principal.kind === "token" && principal.scope === "write") {
+    // Import metadata: write tokens (the import scripts) and sessions (the in-app importer).
+    if (principal.kind === "session" || principal.scope === "write") {
       if (data.path === null || typeof data.path === "string") {
         input.path = data.path;
       }
@@ -123,9 +124,10 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       if (typeof data.updatedAt === "number" && Number.isFinite(data.updatedAt)) {
         input.updatedAt = data.updatedAt;
       }
-      if (c.req.query("force") === "1") {
-        input.force = true;
-      }
+    }
+    // Only a write token may overwrite an existing note.
+    if (principal.kind === "token" && principal.scope === "write" && c.req.query("force") === "1") {
+      input.force = true;
     }
 
     if (deps.hosted && (await deps.notes.getUser(principal.userId))?.plan === "paid") {

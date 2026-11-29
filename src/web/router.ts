@@ -5,6 +5,7 @@ export type Route =
   | { screen: "editor"; id: string }
   | { screen: "new" }
   | { screen: "settings" }
+  | { screen: "import" }
   | { screen: "login" }
   | { screen: "setup"; code: string | null }
   | { screen: "join" }
@@ -23,6 +24,7 @@ export function parseRoute(urlOrPath: string): Route {
   if (path === "/") return { screen: "list" };
   if (path === "/new") return { screen: "new" };
   if (path === "/settings") return { screen: "settings" };
+  if (path === "/import") return { screen: "import" };
   if (path === "/login") return { screen: "login" };
   if (path === "/setup") return { screen: "setup", code: url.searchParams.get("code") };
   if (path === "/join") return { screen: "join" };

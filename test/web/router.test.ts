@@ -9,6 +9,7 @@ describe("router", () => {
     expect(parseRoute(`/n/${UUID}`)).toEqual({ screen: "editor", id: UUID });
     expect(parseRoute("/new")).toEqual({ screen: "new" });
     expect(parseRoute("/settings")).toEqual({ screen: "settings" });
+    expect(parseRoute("/import")).toEqual({ screen: "import" });
     expect(parseRoute("/login")).toEqual({ screen: "login" });
     expect(parseRoute("/setup?code=abc")).toEqual({ screen: "setup", code: "abc" });
     expect(parseRoute("/setup")).toEqual({ screen: "setup", code: null });

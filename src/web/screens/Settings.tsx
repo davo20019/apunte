@@ -417,9 +417,12 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
 
         <section class="settings-group" aria-labelledby="sec-data">
           <h2 id="sec-data" class="settings-group-label">
-            Export
+            Your notes
           </h2>
           <div class="settings-card">
+            <button type="button" class="settings-action-row" onClick={() => navigate("/import")}>
+              <span>Import notes</span>
+            </button>
             <a class="settings-action-row" href="/api/export" download="apunte-export.zip">
               <span>Download all notes (.zip)</span>
               <IconDownload />

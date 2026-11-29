@@ -69,8 +69,11 @@ function noteToSummary(note: Note): NoteSummary {
   };
 }
 
+type ImportScreen = typeof import("./screens/Import.js").Import;
+
 export function App() {
   const current = route.value;
+  const [ImportView, setImportView] = useState<ImportScreen | null>(null);
   const [auth, setAuth] = useState<Auth>({
     checked: false,
     signedIn: false,
@@ -157,6 +160,12 @@ export function App() {
       cancelled = true;
     };
   }, [refreshAfterAuth]);
+
+  // The import screen and its parsers load only when someone opens it.
+  useEffect(() => {
+    if (current.screen !== "import" || ImportView) return;
+    void import("./screens/Import.js").then((m) => setImportView(() => m.Import));
+  }, [current.screen, ImportView]);
 
   // Redirect /new to a freshly generated UUID note
   useEffect(() => {
@@ -318,6 +327,12 @@ export function App() {
           readOnly={lapsed}
           onPlanEnded={handlePlanEnded}
         />
+      ) : current.screen === "import" ? (
+        ImportView ? (
+          <ImportView onImported={() => void fetchList("")} />
+        ) : (
+          <main class="pane-detail" />
+        )
       ) : current.screen === "settings" ? (
         <Settings
           account={auth.hosted ? auth.account : undefined}

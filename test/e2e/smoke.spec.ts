@@ -1,4 +1,21 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { expect, test } from "@playwright/test";
+import { zipSync } from "fflate";
+
+async function notionFixtureZip(): Promise<Buffer> {
+  const root = join(process.cwd(), "test/fixtures/notion-export");
+  const files: Record<string, Uint8Array> = {};
+  const walk = async (dir: string) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else files[relative(root, full)] = new Uint8Array(await readFile(full));
+    }
+  };
+  await walk(root);
+  return Buffer.from(zipSync(files));
+}
 
 test("full user flow with passkey, notes, search, offline retry, and re-login", async ({
   page,
@@ -67,4 +84,25 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
 
   await page.getByRole("button", { name: "Sign in with passkey" }).click();
   await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
+
+  // 8. Import the Notion fixture from Settings, see its notes, then import again and see them skipped.
+  const zip = {
+    name: "Notion-Export.zip",
+    mimeType: "application/zip",
+    buffer: await notionFixtureZip(),
+  };
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Import notes" }).click();
+  await page.locator('input[type="file"]').setInputFiles(zip);
+  await expect(page.getByText("Done. Imported 11 notes.")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Back to settings" }).click();
+  await page.getByRole("button", { name: "Back to notes" }).click();
+  await expect(page.locator(".note-row-title", { hasText: "Welcome" })).toBeVisible();
+  await expect(page.locator(".note-row-title", { hasText: "Launch" })).toBeVisible();
+  await page.goto("/import");
+  await page.locator('input[type="file"]').setInputFiles(zip);
+  await expect(page.getByText("Skipped 11 notes already in Apunte.")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByText("Done. Imported 0 notes.")).toBeVisible();
 });

@@ -135,9 +135,10 @@ Tokens cannot delete notes or files, create other tokens or touch login. Every n
 
 - **Export in the app:** a zip of `.md` files.
 - **Full export script:** every note and every file, with links rewritten to work on disk. This is also how you move to another host.
-- **Import scripts:** read a Notion, Evernote (`.enex`) or Google Keep (Takeout) export and create notes and files through the API, keeping dates, folders and attachments. Re-runs skip what is already there.
+- **Import in the app:** Settings → Import notes reads a Notion, Evernote (`.enex`) or Google Keep (Takeout) export in the browser and uploads it with the session, up to 500 MB at a time. The screen and its parsers load only when opened.
+- **Import scripts:** the same importers from the command line, for big exports. They keep dates, folders and attachments. Re-runs skip what is already there.
 
-Scripts talk to the API with a token, so they work against any Apunte, wherever it runs.
+Both share one parser per app in `src/shared/import/` (no Node-only APIs), so a note gets the same id either way and an import in the app after a script run, or the other way round, skips what is already there. Scripts talk to the API with a token, so they work against any Apunte, wherever it runs.
 
 ### Integrations
 
@@ -225,8 +226,9 @@ src/server/
     links.ts, rate-limit.ts, emails.ts      one-time links, limits, email text
     jobs.ts                                 what the cron trigger runs
     index.ts                                mounts the routes
+src/shared/import/   Notion, Evernote and Keep parsers, shared by the web app and the scripts
 src/web/             the web app
-scripts/             Notion, Evernote and Keep import, full export, size check, e2e server
+scripts/             import and full export scripts, size check, e2e server
 legal/               draft terms and privacy page for a hosted install
 test/                server, web, script and end-to-end tests
 ```

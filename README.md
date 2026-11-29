@@ -92,7 +92,9 @@ You can also call the JSON API directly with the same `Authorization: Bearer <yo
 
 ## Import from other apps
 
-Each importer takes an export, uses a write-scope token, and accepts `--dry-run` to preview what will be imported:
+**In the app:** open **Settings → Import notes** and choose your export files: a Notion export (`.zip`, every part if it came in several), Evernote notebooks (`.enex`), or a Google Takeout `.zip` with Keep. Apunte works out which app each file came from, reads it on your device and uploads the notes one by one, keeping folders and dates. Running it again skips notes that are already there. The in-app importer reads up to 500 MB at a time; for bigger exports, use the command-line importers below.
+
+**From the command line** (for big migrations and self-hosters): each importer takes an export, uses a write-scope token, and accepts `--dry-run` to preview what will be imported:
 
 ```sh
 npm run import:notion -- ./notion-export.zip --url https://<your-worker-domain> --token <write-token> --dry-run

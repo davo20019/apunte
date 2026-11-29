@@ -5,6 +5,7 @@ import { testApp } from "./helpers.js";
 const ORIGIN = "https://apunte.example";
 const ID1 = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
+const ID3 = "33333333-3333-4333-8333-333333333333";
 
 describe("notes API", () => {
   it("creates, gets, updates, and detects version conflict", async () => {
@@ -103,11 +104,11 @@ describe("notes API", () => {
     expect(afterDel.status).toBe(404);
   });
 
-  it("honours import metadata and ?force=1 for write tokens only, ignoring them for sessions", async () => {
+  it("honours import metadata for sessions and write tokens, ?force=1 for write tokens only", async () => {
     const { app, cookie, writeToken } = await testApp();
 
-    // Session sending path/source/createdAt has them ignored
-    const sessPut = await app.request(`${ORIGIN}/api/notes/${ID1}?force=1`, {
+    // A session (the in-app importer) keeps path, source and dates
+    const sessPut = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
       method: "PUT",
       headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -122,10 +123,43 @@ describe("notes API", () => {
     });
     expect(sessPut.status).toBe(200);
     const sessNote = (await sessPut.json()) as Note;
-    expect(sessNote.path).toBeNull();
-    expect(sessNote.source).toBeNull();
-    expect(sessNote.sourceRef).toBeNull();
-    expect(sessNote.createdAt).not.toBe(12345);
+    expect(sessNote.path).toBe("Work/Ideas");
+    expect(sessNote.source).toBe("notion");
+    expect(sessNote.sourceRef).toBe("ref-1");
+    expect(sessNote.createdAt).toBe(12345);
+    expect(sessNote.updatedAt).toBe(12346);
+    expect(sessNote.updatedBy).toBe("owner");
+
+    // A plain editor save leaves the metadata alone
+    const editPut = await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Session note\nmore", version: 1 }),
+    });
+    expect(editPut.status).toBe(200);
+    const edited = (await editPut.json()) as Note;
+    expect(edited.path).toBe("Work/Ideas");
+    expect(edited.source).toBe("notion");
+    expect(edited.createdAt).toBe(12345);
+
+    // A session cannot force: re-importing an existing note is still a conflict
+    const sessForce = await app.request(`${ORIGIN}/api/notes/${ID1}?force=1`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Overwrite", version: 0 }),
+    });
+    expect(sessForce.status).toBe(409);
+
+    // Bad metadata types are ignored
+    const badPut = await app.request(`${ORIGIN}/api/notes/${ID3}`, {
+      method: "PUT",
+      headers: { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "# Bad", version: 0, path: 5, createdAt: "x" }),
+    });
+    expect(badPut.status).toBe(200);
+    const bad = (await badPut.json()) as Note;
+    expect(bad.path).toBeNull();
+    expect(typeof bad.createdAt).toBe("number");
 
     // Write token stores them
     const tokPut = await app.request(`${ORIGIN}/api/notes/${ID2}`, {

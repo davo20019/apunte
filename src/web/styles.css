@@ -1288,3 +1288,50 @@ dialog[open]::backdrop {
   margin: 8px 0 12px;
   user-select: all;
 }
+
+/* Import screen */
+.import-text {
+  margin: 0 0 16px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.import-pick {
+  position: relative;
+  width: 100%;
+}
+
+.import-pick:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.import-pick.is-busy {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.import-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+
+.import-status p {
+  margin: 14px 0 0;
+  font-size: 15px;
+}
+
+.import-status .import-muted,
+.import-failed {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.import-failed {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
