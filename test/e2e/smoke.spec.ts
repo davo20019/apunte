@@ -260,14 +260,31 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   };
   const inWork = await workCount();
   expect(inWork).toBeGreaterThan(1);
-  await page.getByRole("button", { name: "Folders" }).click();
+  // The All notes | Folders control swaps the home screen in place; search is on All notes only.
+  await page.getByRole("tab", { name: "Folders" }).click();
   await expect(page).toHaveURL(/\/folders$/);
+  await expect(page.getByRole("tab", { name: "Folders" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
+  await expect(page.getByLabel("Search notes")).toHaveCount(0);
+  // Only top-level folders show at first; the chevron opens Work without leaving the screen.
   const rows = page.locator(".folder-row");
-  await expect(rows.locator(".folder-name").getByText("Ideas", { exact: true })).toBeVisible();
+  const ideasName = rows.locator(".folder-name").getByText("Ideas", { exact: true });
+  await expect(ideasName).toHaveCount(0);
+  const showWork = page.getByRole("button", { name: "Show subfolders of Work" });
+  await expect(showWork).toHaveAttribute("aria-expanded", "false");
+  await showWork.click();
+  await expect(page).toHaveURL(/\/folders$/);
+  await expect(ideasName).toBeVisible();
+  // It stays open after a reload, and opening the app at / returns to Folders.
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/folders$/);
+  await expect(page.getByRole("button", { name: "Hide subfolders of Work" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
   const folderNames = await rows.locator(".folder-name").allTextContents();
   const work = folderNames.indexOf("Work");
-  expect(folderNames[0]).toBe("All notes");
-  expect(work).toBeGreaterThan(0);
+  expect(work).toBeGreaterThanOrEqual(0);
   expect(folderNames[work + 1]).toBe("Ideas");
   const workRow = rows.nth(work);
   const ideasRow = rows.nth(work + 1);
@@ -277,7 +294,12 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
     (await row.locator(".folder-name").boundingBox())?.x ?? 0;
   expect(await indent(ideasRow)).toBeGreaterThan(await indent(workRow));
 
-  await workRow.click();
+  // Inside a nested folder, back goes up one level to its parent.
+  await ideasRow.click();
+  await expect(page).toHaveURL(/\/\?folder=Work%2FIdeas$/);
+  await expect(page.getByRole("heading", { name: "Ideas" })).toBeVisible();
+  await expect(page.getByRole("tablist")).toHaveCount(0);
+  await page.getByRole("button", { name: "Work", exact: true }).click();
   await expect(page).toHaveURL(/\/\?folder=Work$/);
   await expect(page.getByRole("heading", { name: "Work" })).toBeVisible();
   await expect(helloRow.locator(".note-row-path")).toHaveText("Ideas");
@@ -298,11 +320,14 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(insideRow).toBeVisible();
   await expect(insideRow.locator(".note-row-path")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Folders" }).click();
+  // At the top level, back reads "Folders" and returns to the tree.
+  await page.getByRole("button", { name: "Folders", exact: true }).click();
+  await expect(page).toHaveURL(/\/folders$/);
   await expect(
     page.locator(".folder-row", { hasText: "Work" }).first().locator(".folder-count"),
   ).toHaveText(String(inWork + 1));
-  await page.getByRole("link", { name: "All notes" }).click();
+  await page.getByRole("tab", { name: "All notes" }).click();
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
 
   // Search from inside a folder looks through every note.
@@ -322,11 +347,12 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
   await expect(page.locator(".note-row-title", { hasText: "Soup" })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Folders" }).click();
+  await page.getByRole("tab", { name: "Folders" }).click();
   const trashRow = page.getByRole("link", { name: /Recently deleted/ });
   await expect(trashRow.locator(".folder-count")).toHaveText("1");
   await trashRow.click();
   await expect(page).toHaveURL(/\/trash$/);
+  await expect(page.getByRole("button", { name: "Folders", exact: true })).toBeVisible();
   await expect(page.getByText("Notes are erased 30 days after you delete them.")).toBeVisible();
   const soupRow = page.locator(".note-row", { hasText: "Soup" });
   await expect(soupRow.locator(".note-row-meta")).toHaveText("30 days left");
@@ -340,7 +366,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(editor).toHaveValue(/^# Soup/);
   await page.getByRole("button", { name: "Back to list" }).click();
   await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
-  await page.getByRole("button", { name: "Folders" }).click();
-  await expect(page.getByRole("link", { name: "All notes" })).toBeVisible();
+  await page.getByRole("tab", { name: "Folders" }).click();
+  await expect(page.getByRole("tab", { name: "All notes" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Recently deleted/ })).toHaveCount(0);
 });

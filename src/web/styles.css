@@ -112,6 +112,19 @@ body,
   text-rendering: optimizeLegibility;
 }
 
+/* iOS paints the edges outside the page (the home indicator area, overscroll) from the
+   root background, and a light-dark() value there can come out light in dark mode as a
+   white band. The root gets plain colours per scheme instead. */
+html {
+  background-color: var(--bg-light);
+}
+
+@media (prefers-color-scheme: dark) {
+  html {
+    background-color: var(--bg-dark);
+  }
+}
+
 ::selection {
   background: var(--accent-soft);
 }
@@ -223,7 +236,8 @@ button:disabled {
 .topbar-list {
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  /* At least 12px between the segmented control's tap targets and its neighbours. */
+  gap: 12px;
   padding: 16px 14px 10px;
 }
 
@@ -260,6 +274,103 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.list-heading-large {
+  padding: 0 2px;
+  font-size: 28px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* "‹ Folders" / "‹ Parent": goes up one level */
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 60%;
+  margin-left: -8px;
+  padding: 0 8px 0 2px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.back-link svg {
+  flex: none;
+}
+
+.back-link-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* All notes | Folders. Each segment is a 44px tap target around a 32px pill. */
+.segments {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+}
+
+.segments::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.segment {
+  position: relative;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+  isolation: isolate;
+}
+
+.segment::before {
+  content: "";
+  position: absolute;
+  inset: 8px 2px;
+  z-index: -1;
+  border-radius: 7px;
+  transition: background-color 160ms ease-out;
+}
+
+.segment[aria-selected="true"]::before {
+  background: var(--bg);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.12),
+    0 0 0 0.5px var(--border);
+}
+
+@media (prefers-color-scheme: dark) {
+  .segment[aria-selected="true"]::before {
+    background: color-mix(in srgb, var(--text) 16%, var(--surface));
+  }
+}
+
+.segment:active:not(:disabled) {
+  scale: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segment::before {
+    transition: none;
+  }
 }
 
 .list-header-actions {
@@ -946,6 +1057,62 @@ button:disabled {
 .folder-chevron {
   flex: none;
   color: var(--subtle);
+}
+
+/* The tree: a disclosure slot (button or spacer) at the leading edge, then the row */
+.folder-item {
+  display: flex;
+  align-items: stretch;
+}
+
+@media (hover: hover) {
+  .folder-item:hover {
+    background: var(--surface-hover);
+  }
+}
+
+.folder-row-tree {
+  flex: 1;
+  min-width: 0;
+  padding-left: 0;
+}
+
+.folder-row-tree:hover {
+  background: none;
+}
+
+.folder-disclosure {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--subtle);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  button.folder-disclosure:hover {
+    color: var(--text);
+  }
+}
+
+.folder-disclosure-icon {
+  transition: rotate 160ms ease-out;
+}
+
+.folder-disclosure[aria-expanded="true"] .folder-disclosure-icon {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-disclosure-icon {
+    transition: none;
+  }
 }
 
 .folders-empty {

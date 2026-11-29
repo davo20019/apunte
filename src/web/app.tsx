@@ -9,6 +9,7 @@ import { passkeyOffer } from "./passkey.js";
 import { listFolder, listHref, navigate, type Route, route } from "./router.js";
 import { resumeDrafts } from "./saver.js";
 import { Editor } from "./screens/Editor.js";
+import { HomeHeader } from "./screens/HomeHeader.js";
 import { Join } from "./screens/Join.js";
 import { List } from "./screens/List.js";
 import { Login } from "./screens/Login.js";
@@ -421,9 +422,11 @@ export function App() {
     <div class="shell" data-view={viewMode}>
       {current.screen === "folders" ? (
         FoldersView ? (
-          <FoldersView />
+          <FoldersView lapsed={lapsed} />
         ) : (
-          <aside class="pane-list" />
+          <aside class="pane-list" aria-label="Apuntes">
+            <HomeHeader segment="folders" lapsed={lapsed} />
+          </aside>
         )
       ) : (
         <List

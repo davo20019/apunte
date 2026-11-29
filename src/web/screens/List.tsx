@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { NoteSummary } from "../../server/types.js";
 import { api, errorText } from "../api.js";
-import { folderName, pathBelow } from "../folders.js";
-import {
-  IconBack,
-  IconClear,
-  IconFolder,
-  IconPlus,
-  IconSearch,
-  IconSettings,
-  IconSparkle,
-} from "../icons.js";
+import { folderName, parentFolder, pathBelow } from "../folders.js";
+import { IconClear, IconSearch, IconSparkle } from "../icons.js";
 import { dismissInstallTip, install, installWay, showInstallTip } from "../install.js";
 import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
-import { navigate } from "../router.js";
+import { listHref, navigate } from "../router.js";
+import { BackButton, HeaderActions, Segments } from "./HomeHeader.js";
+
+function parentLabel(folder: string): string {
+  const parent = parentFolder(folder);
+  return parent ? folderName(parent) : "Folders";
+}
+
+function parentHref(folder: string): string {
+  const parent = parentFolder(folder);
+  return parent ? listHref(parent) : "/folders";
+}
 
 interface ListProps {
   notes: NoteSummary[];
@@ -222,59 +225,25 @@ export function List({
   return (
     <aside class="pane-list" aria-label="Apuntes">
       <header class="topbar topbar-list">
-        <div class="list-header-row">
-          {folder ? (
-            <div class="list-title">
-              <button
-                type="button"
-                class="icon-btn back-btn"
-                aria-label="Folders"
-                title="Folders"
-                onClick={() => navigate("/folders")}
-              >
-                <IconBack />
-              </button>
-              <h1 class="list-heading" title={folder}>
-                {folderName(folder)}
-              </h1>
+        {folder ? (
+          <>
+            <div class="list-header-row">
+              <BackButton label={parentLabel(folder)} href={parentHref(folder)} />
+              <HeaderActions lapsed={lapsed} />
             </div>
-          ) : (
-            <h1 class="list-heading">Apuntes</h1>
-          )}
-          <div class="list-header-actions">
-            {!folder && (
-              <button
-                type="button"
-                class="icon-btn"
-                aria-label="Folders"
-                title="Folders"
-                onClick={() => navigate("/folders")}
-              >
-                <IconFolder />
-              </button>
-            )}
-            <button
-              type="button"
-              class="icon-btn"
-              aria-label="Settings"
-              title="Settings"
-              onClick={() => navigate("/settings")}
-            >
-              <IconSettings />
-            </button>
-            {!lapsed && (
-              <button
-                type="button"
-                class="icon-btn primary-action"
-                aria-label="New note"
-                title="New note (Alt+N)"
-                onClick={() => navigate("/new")}
-              >
-                <IconPlus />
-              </button>
-            )}
-          </div>
-        </div>
+            <h1 class="list-heading list-heading-large" title={folder}>
+              {folderName(folder)}
+            </h1>
+          </>
+        ) : (
+          <>
+            <div class="list-header-row">
+              <h1 class="list-heading">Apuntes</h1>
+              <HeaderActions lapsed={lapsed} />
+            </div>
+            <Segments value="all" />
+          </>
+        )}
         <div class="search-wrap">
           <IconSearch class="search-icon" />
           <input

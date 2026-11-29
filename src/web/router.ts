@@ -67,7 +67,42 @@ function currentPath(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
-export const route = signal<Route>(parseRoute(currentPath()));
+/** The home screen's two halves: every note, or the folder tree. */
+export type Segment = "all" | "folders";
+
+const SEGMENT_KEY = "apunte:home-segment";
+
+/** The segment used last on this device. */
+export function lastSegment(): Segment {
+  try {
+    return localStorage.getItem(SEGMENT_KEY) === "folders" ? "folders" : "all";
+  } catch {
+    return "all";
+  }
+}
+
+function rememberSegment(r: Route): void {
+  const seg: Segment | null =
+    r.screen === "folders" ? "folders" : r.screen === "list" && !r.folder ? "all" : null;
+  if (!seg) return;
+  try {
+    localStorage.setItem(SEGMENT_KEY, seg);
+  } catch {
+    // Private mode or full storage: the app opens on All notes.
+  }
+}
+
+/** Opening the app at "/" goes back to Folders if that is where the person left it. */
+function startPath(): string {
+  const path = currentPath();
+  if (path === "/" && lastSegment() === "folders" && typeof window !== "undefined") {
+    window.history.replaceState(null, "", "/folders");
+    return "/folders";
+  }
+  return path;
+}
+
+export const route = signal<Route>(parseRoute(startPath()));
 
 /** The folder the list shows. It stays while a note is open, so the list and Back keep it. */
 export const listFolder = signal<string | null>(folderOf(route.value, null));
@@ -78,6 +113,7 @@ function folderOf(r: Route, previous: string | null): string | null {
 
 function setRoute(r: Route): void {
   listFolder.value = folderOf(r, listFolder.value);
+  rememberSegment(r);
   route.value = r;
 }
 

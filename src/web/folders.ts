@@ -15,6 +15,12 @@ export function folderName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
+/** The folder that holds this one, or null for a top-level folder. */
+export function parentFolder(path: string): string | null {
+  const at = path.lastIndexOf("/");
+  return at > 0 ? path.slice(0, at) : null;
+}
+
 // A note started from + while a folder is open goes into that folder when first saved.
 const newNoteFolders = new Map<string, string>();
 

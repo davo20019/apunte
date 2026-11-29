@@ -6,7 +6,9 @@ import path from "node:path";
 // E2E_HOSTED=1 starts it in hosted mode with the in-memory billing and mail fakes.
 const root = process.cwd();
 const hosted = process.env.E2E_HOSTED === "1";
-const stateDir = path.join(root, ".wrangler", hosted ? "e2e-state-hosted" : "e2e-state");
+const stateDir =
+  process.env.E2E_STATE_DIR ||
+  path.join(root, ".wrangler", hosted ? "e2e-state-hosted" : "e2e-state");
 const port = process.env.E2E_PORT || (hosted ? "18792" : "18791");
 
 function alive(pid) {

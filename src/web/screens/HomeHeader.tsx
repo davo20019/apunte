@@ -1,0 +1,114 @@
+import type { ComponentChildren } from "preact";
+import { IconBack, IconPlus, IconSettings } from "../icons.js";
+import { navigate, type Segment } from "../router.js";
+
+/** Settings and +, on the right of every list header. */
+export function HeaderActions({ lapsed }: { lapsed?: boolean }) {
+  return (
+    <div class="list-header-actions">
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Settings"
+        title="Settings"
+        onClick={() => navigate("/settings")}
+      >
+        <IconSettings />
+      </button>
+      {!lapsed && (
+        <button
+          type="button"
+          class="icon-btn primary-action"
+          aria-label="New note"
+          title="New note (Alt+N)"
+          onClick={() => navigate("/new")}
+        >
+          <IconPlus />
+        </button>
+      )}
+    </div>
+  );
+}
+
+const SEGMENTS: { id: Segment; label: string; href: string }[] = [
+  { id: "all", label: "All notes", href: "/" },
+  { id: "folders", label: "Folders", href: "/folders" },
+];
+
+/** "All notes" | "Folders", switching the home screen in place. */
+export function Segments({ value }: { value: Segment }) {
+  function select(i: number, focus: boolean) {
+    const seg = SEGMENTS[i];
+    if (!seg) return;
+    if (seg.id !== value) navigate(seg.href);
+    if (focus) {
+      // The header re-renders on the new screen; focus the tab that is now selected.
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLButtonElement>(`.segments [data-seg="${seg.id}"]`)?.focus();
+      });
+    }
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    const at = SEGMENTS.findIndex((s) => s.id === value);
+    let next = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (at + 1) % SEGMENTS.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp")
+      next = (at - 1 + SEGMENTS.length) % SEGMENTS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = SEGMENTS.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    select(next, true);
+  }
+
+  return (
+    <div class="segments" role="tablist" aria-label="Show" data-value={value} onKeyDown={onKeyDown}>
+      {SEGMENTS.map((seg, i) => {
+        const selected = seg.id === value;
+        return (
+          <button
+            key={seg.id}
+            type="button"
+            role="tab"
+            class="segment"
+            data-seg={seg.id}
+            aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => select(i, false)}
+          >
+            {seg.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The home header: the title, the actions and the segmented control, then any extra. */
+export function HomeHeader(props: {
+  segment: Segment;
+  lapsed?: boolean;
+  children?: ComponentChildren;
+}) {
+  return (
+    <header class="topbar topbar-list">
+      <div class="list-header-row">
+        <h1 class="list-heading">Apuntes</h1>
+        <HeaderActions lapsed={props.lapsed} />
+      </div>
+      <Segments value={props.segment} />
+      {props.children}
+    </header>
+  );
+}
+
+/** "‹ Folders" or "‹ Parent", in the top row of a screen below the home screen. */
+export function BackButton({ label, href }: { label: string; href: string }) {
+  return (
+    <button type="button" class="back-link" onClick={() => navigate(href)}>
+      <IconBack />
+      <span class="back-link-label">{label}</span>
+    </button>
+  );
+}

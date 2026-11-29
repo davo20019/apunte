@@ -6,6 +6,7 @@ import { IconBack, IconMark } from "../icons.js";
 import { renderSafeMarkdown } from "../markdown.js";
 import { navigate } from "../router.js";
 import { daysLeft } from "../trash.js";
+import { BackButton } from "./HomeHeader.js";
 import { RenewBanner } from "./List.js";
 
 interface TrashProps {
@@ -85,19 +86,9 @@ export function Trash({ id, lapsed, onRestored }: TrashProps) {
       <aside class="pane-list" aria-label="Recently deleted">
         <header class="topbar topbar-list">
           <div class="list-header-row">
-            <div class="list-title">
-              <button
-                type="button"
-                class="icon-btn back-btn"
-                aria-label="Folders"
-                title="Folders"
-                onClick={() => navigate("/folders")}
-              >
-                <IconBack />
-              </button>
-              <h1 class="list-heading">Recently deleted</h1>
-            </div>
+            <BackButton label="Folders" href="/folders" />
           </div>
+          <h1 class="list-heading list-heading-large">Recently deleted</h1>
         </header>
         <p class="trash-note">Notes are erased 30 days after you delete them.</p>
         {notes === null ? (
