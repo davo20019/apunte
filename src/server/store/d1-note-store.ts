@@ -1,7 +1,63 @@
 import { deriveTitle, makeSnippet } from "../title.js";
-import type { Note, NoteSummary, SaveNoteInput, SaveResult } from "../types.js";
+import type {
+  Note,
+  NoteSummary,
+  Passkey,
+  SaveNoteInput,
+  SaveResult,
+  Scope,
+  TokenInfo,
+} from "../types.js";
 import { toFtsQuery } from "./fts.js";
 import type { NoteStore } from "./note-store.js";
+
+interface PasskeyRow {
+  id: string;
+  user_id: string;
+  public_key: Uint8Array | ArrayBuffer | number[];
+  counter: number;
+  name: string;
+  created_at: number;
+}
+
+interface TokenRow {
+  id: string;
+  user_id: string;
+  name: string;
+  hash: string;
+  scope: Scope;
+  created_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+function toUint8Array(raw: Uint8Array | ArrayBuffer | number[]): Uint8Array {
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  return new Uint8Array(raw);
+}
+
+function rowToPasskey(row: PasskeyRow): Passkey {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    publicKey: toUint8Array(row.public_key),
+    counter: row.counter,
+    name: row.name,
+    createdAt: row.created_at,
+  };
+}
+
+function rowToTokenInfo(row: TokenRow): TokenInfo {
+  return {
+    id: row.id,
+    name: row.name,
+    scope: row.scope,
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at,
+    revokedAt: row.revoked_at,
+  };
+}
 
 interface NoteRow {
   id: string;
@@ -416,5 +472,127 @@ export class D1NoteStore implements NoteStore {
       notes: page.map(rowToNote),
       nextCursor: hasMore && last ? encodeListCursor(last.updated_at, last.id) : null,
     };
+  }
+
+  async addPasskey(p: Passkey): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO passkeys (id, user_id, public_key, counter, name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(p.id, p.userId, p.publicKey, p.counter, p.name, p.createdAt)
+      .run();
+  }
+
+  async getPasskey(id: string): Promise<Passkey | null> {
+    const row = await this.db
+      .prepare("SELECT * FROM passkeys WHERE id = ?")
+      .bind(id)
+      .first<PasskeyRow>();
+    return row ? rowToPasskey(row) : null;
+  }
+
+  async listPasskeys(userId: string): Promise<Passkey[]> {
+    const { results } = await this.db
+      .prepare("SELECT * FROM passkeys WHERE user_id = ? ORDER BY created_at ASC")
+      .bind(userId)
+      .all<PasskeyRow>();
+    return results.map(rowToPasskey);
+  }
+
+  async setPasskeyCounter(id: string, counter: number): Promise<void> {
+    await this.db.prepare("UPDATE passkeys SET counter = ? WHERE id = ?").bind(counter, id).run();
+  }
+
+  async deletePasskey(userId: string, id: string): Promise<boolean> {
+    const row = await this.db
+      .prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ? RETURNING id")
+      .bind(id, userId)
+      .first<{ id: string }>();
+    return row !== null;
+  }
+
+  async putChallenge(id: string, challenge: string, expiresAt: number): Promise<void> {
+    await this.db
+      .prepare("INSERT INTO challenges (id, challenge, expires_at) VALUES (?, ?, ?)")
+      .bind(id, challenge, expiresAt)
+      .run();
+  }
+
+  async takeChallenge(id: string, now: number): Promise<string | null> {
+    const row = await this.db
+      .prepare("DELETE FROM challenges WHERE id = ? RETURNING challenge, expires_at")
+      .bind(id)
+      .first<{ challenge: string; expires_at: number }>();
+    if (!row || row.expires_at <= now) return null;
+    return row.challenge;
+  }
+
+  async createSession(id: string, userId: string, expiresAt: number): Promise<void> {
+    await this.db
+      .prepare("INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)")
+      .bind(id, userId, expiresAt)
+      .run();
+  }
+
+  async getSession(id: string, now: number): Promise<{ userId: string } | null> {
+    const row = await this.db
+      .prepare("SELECT user_id, expires_at FROM sessions WHERE id = ?")
+      .bind(id)
+      .first<{ user_id: string; expires_at: number }>();
+    if (!row || row.expires_at <= now) return null;
+    return { userId: row.user_id };
+  }
+
+  async deleteSession(id: string): Promise<void> {
+    await this.db.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
+  }
+
+  async createToken(t: {
+    id: string;
+    userId: string;
+    name: string;
+    hash: string;
+    scope: Scope;
+    now: number;
+  }): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO tokens (id, user_id, name, hash, scope, created_at, last_used_at, revoked_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
+      )
+      .bind(t.id, t.userId, t.name, t.hash, t.scope, t.now)
+      .run();
+  }
+
+  async listTokens(userId: string): Promise<TokenInfo[]> {
+    const { results } = await this.db
+      .prepare("SELECT * FROM tokens WHERE user_id = ? ORDER BY created_at DESC")
+      .bind(userId)
+      .all<TokenRow>();
+    return results.map(rowToTokenInfo);
+  }
+
+  async findTokenByHash(hash: string): Promise<(TokenInfo & { userId: string }) | null> {
+    const row = await this.db
+      .prepare("SELECT * FROM tokens WHERE hash = ?")
+      .bind(hash)
+      .first<TokenRow>();
+    if (!row) return null;
+    return { ...rowToTokenInfo(row), userId: row.user_id };
+  }
+
+  async touchToken(id: string, now: number): Promise<void> {
+    await this.db.prepare("UPDATE tokens SET last_used_at = ? WHERE id = ?").bind(now, id).run();
+  }
+
+  async revokeToken(userId: string, id: string, now: number): Promise<boolean> {
+    const row = await this.db
+      .prepare(
+        "UPDATE tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL RETURNING id",
+      )
+      .bind(now, id, userId)
+      .first<{ id: string }>();
+    return row !== null;
   }
 }

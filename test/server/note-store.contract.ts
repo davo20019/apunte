@@ -355,5 +355,106 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
       expect((await store.allNotes(u2, null, 50)).notes).toHaveLength(0);
       expect(await store.deleteNote(u2, id, 2000)).toBe(false);
     });
+
+    it("ensureOwner twice returns the same id and leaves one row", async () => {
+      const store = await make();
+      expect(await store.getOwnerId()).toBeNull();
+      const id1 = await store.ensureOwner(1000);
+      const id2 = await store.ensureOwner(2000);
+      expect(id1).toBe(id2);
+      expect(await store.getOwnerId()).toBe(id1);
+    });
+
+    it("passkey add/get/list/setCounter/delete round-trips publicKey bytes exactly", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      const keyBytes = new Uint8Array([0, 1, 2, 127, 128, 254, 255, 42]);
+      await store.addPasskey({
+        id: "pk-1",
+        userId,
+        publicKey: keyBytes,
+        counter: 3,
+        name: "MacBook Touch ID",
+        createdAt: 1000,
+      });
+
+      const fetched = await store.getPasskey("pk-1");
+      expect(fetched).not.toBeNull();
+      expect(fetched?.name).toBe("MacBook Touch ID");
+      expect(fetched?.counter).toBe(3);
+      expect(Array.from(fetched?.publicKey ?? [])).toEqual(Array.from(keyBytes));
+
+      await store.setPasskeyCounter("pk-1", 4);
+      expect((await store.getPasskey("pk-1"))?.counter).toBe(4);
+
+      const list = await store.listPasskeys(userId);
+      expect(list).toHaveLength(1);
+      expect(list[0]?.id).toBe("pk-1");
+
+      expect(await store.deletePasskey("other-user", "pk-1")).toBe(false);
+      expect(await store.deletePasskey(userId, "pk-1")).toBe(true);
+      expect(await store.getPasskey("pk-1")).toBeNull();
+    });
+
+    it("takeChallenge returns value once then null, and returns null when expired", async () => {
+      const store = await make();
+      await store.putChallenge("c1", "secret-challenge", 5000);
+      expect(await store.takeChallenge("c1", 4999)).toBe("secret-challenge");
+      expect(await store.takeChallenge("c1", 4999)).toBeNull();
+
+      await store.putChallenge("c2", "expired-challenge", 5000);
+      expect(await store.takeChallenge("c2", 5000)).toBeNull();
+      expect(await store.takeChallenge("c2", 4000)).toBeNull();
+    });
+
+    it("getSession returns null at expiresAt and after, and after deleteSession", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      await store.createSession("s1", userId, 10000);
+
+      expect(await store.getSession("s1", 9999)).toEqual({ userId });
+      expect(await store.getSession("s1", 10000)).toBeNull();
+      expect(await store.getSession("s1", 10001)).toBeNull();
+
+      await store.deleteSession("s1");
+      expect(await store.getSession("s1", 5000)).toBeNull();
+    });
+
+    it("tokens: create, list, findByHash (including revoked), touch, revoke with ownership check", async () => {
+      const store = await make();
+      const userId = await store.ensureOwner(1000);
+      await store.createToken({
+        id: "t1",
+        userId,
+        name: "Claude on laptop",
+        hash: "hash-abc",
+        scope: "write",
+        now: 1000,
+      });
+
+      const found = await store.findTokenByHash("hash-abc");
+      expect(found).toEqual({
+        id: "t1",
+        userId,
+        name: "Claude on laptop",
+        scope: "write",
+        createdAt: 1000,
+        lastUsedAt: null,
+        revokedAt: null,
+      });
+
+      await store.touchToken("t1", 2000);
+      const list = await store.listTokens(userId);
+      expect(list).toHaveLength(1);
+      expect(list[0]?.lastUsedAt).toBe(2000);
+
+      expect(await store.revokeToken("other-user", "t1", 3000)).toBe(false);
+      expect(await store.revokeToken(userId, "t1", 3000)).toBe(true);
+      expect(await store.revokeToken(userId, "t1", 3001)).toBe(false);
+
+      const revoked = await store.findTokenByHash("hash-abc");
+      expect(revoked).not.toBeNull();
+      expect(revoked?.revokedAt).toBe(3000);
+    });
   });
 }
