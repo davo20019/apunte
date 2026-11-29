@@ -1,3 +1,6 @@
+import { createApp } from "./app.js";
+import { D1NoteStore } from "./store/d1-note-store.js";
+
 export interface Env {
   DB: D1Database;
   FILES: R2Bucket;
@@ -5,7 +8,13 @@ export interface Env {
 }
 
 export default {
-  async fetch(_request: Request, _env: Env): Promise<Response> {
-    return new Response("Not Found", { status: 404 });
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const app = createApp({
+      notes: new D1NoteStore(env.DB),
+      files: null,
+      setupCode: env.SETUP_CODE ?? null,
+      now: () => Date.now(),
+    });
+    return app.fetch(request);
   },
 };
