@@ -5,6 +5,7 @@ import { ApiError, api, errorText, type MeAccount } from "../api.js";
 import { clearCache } from "../cache.js";
 import { clearAllDrafts } from "../drafts.js";
 import { IconBack, IconDownload, IconPlus } from "../icons.js";
+import { install, installWay } from "../install.js";
 import { addPasskey } from "../passkey.js";
 import { navigate } from "../router.js";
 import { RenewBanner } from "./List.js";
@@ -415,6 +416,8 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
           </section>
         )}
 
+        <InstallSection />
+
         <section class="settings-group" aria-labelledby="sec-data">
           <h2 id="sec-data" class="settings-group-label">
             Your notes
@@ -472,5 +475,37 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
         </dialog>
       )}
     </main>
+  );
+}
+
+const INSTALL_STEPS: Record<string, string> = {
+  ios: "Tap Share, then Add to Home Screen.",
+  "mac-safari": "In Safari, choose File, then Add to Dock.",
+};
+
+/** Install Apunte as an app. Hidden once it is one, or where the browser can't. */
+function InstallSection() {
+  const way = installWay();
+  if (way === "installed" || way === "none") return null;
+  return (
+    <section class="settings-group" aria-labelledby="sec-app">
+      <h2 id="sec-app" class="settings-group-label">
+        App
+      </h2>
+      <div class="settings-card">
+        {way === "prompt" ? (
+          <button type="button" class="settings-action-row" onClick={() => void install()}>
+            <span>Install Apunte</span>
+          </button>
+        ) : (
+          <div class="settings-row">
+            <div>
+              <div class="settings-row-title">Install Apunte</div>
+              <div class="settings-row-meta">{INSTALL_STEPS[way]}</div>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

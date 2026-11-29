@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { NoteSummary } from "../../server/types.js";
 import { api, errorText } from "../api.js";
 import { IconClear, IconPlus, IconSearch, IconSettings, IconSparkle } from "../icons.js";
+import { dismissInstallTip, install, installWay, showInstallTip } from "../install.js";
 import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
 import { navigate } from "../router.js";
 
@@ -75,6 +76,34 @@ function PasskeyBanner() {
         </button>
         <button type="button" class="btn" disabled={busy} onClick={dismissPasskeyOffer}>
           Not now
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** Shown once on a phone or tablet, until it's installed or dismissed. */
+function InstallBanner() {
+  const ios = installWay() === "ios";
+  return (
+    <div class="banner passkey-banner" role="status">
+      <span>
+        {ios
+          ? "Add Apunte to your Home Screen: tap Share, then Add to Home Screen."
+          : "Add Apunte to your home screen."}
+      </span>
+      <span class="banner-actions">
+        {!ios && (
+          <button
+            type="button"
+            class="btn primary"
+            onClick={() => void install().then(dismissInstallTip)}
+          >
+            Install
+          </button>
+        )}
+        <button type="button" class="btn" onClick={dismissInstallTip}>
+          {ios ? "Got it" : "Not now"}
         </button>
       </span>
     </div>
@@ -239,7 +268,7 @@ export function List({
       </header>
 
       {lapsed && <RenewBanner />}
-      {passkeyOffer.value && <PasskeyBanner />}
+      {passkeyOffer.value ? <PasskeyBanner /> : !lapsed && showInstallTip() && <InstallBanner />}
 
       {notes.length === 0 ? (
         <div class="list-empty">
