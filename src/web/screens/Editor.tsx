@@ -7,6 +7,7 @@ import { IconBack, IconEdit, IconEye, IconMore, IconSparkle, IconTrash } from ".
 import { renderSafeMarkdown } from "../markdown.js";
 import { navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
+import { toggleTask } from "../tasks.js";
 import { RenewBanner } from "./List.js";
 
 interface EditorProps {
@@ -226,13 +227,33 @@ export function Editor({
   useEffect(() => {
     if (!preview) return;
     let cancelled = false;
-    void renderSafeMarkdown(body).then((html) => {
+    void renderSafeMarkdown(body, { tasks: !readOnly }).then((html) => {
       if (!cancelled) setPreviewHtml(html);
     });
     return () => {
       cancelled = true;
     };
-  }, [preview, body]);
+  }, [preview, body, readOnly]);
+
+  // Ticking a checklist box changes that one line and saves it like typing would.
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
+  useEffect(() => {
+    const el = previewRef.current;
+    if (!preview || !el || readOnly) return;
+    const onChange = (e: Event) => {
+      const box = e.target as HTMLInputElement | null;
+      const index = Number(box?.dataset.task);
+      if (!box || !Number.isInteger(index)) return;
+      const next = toggleTask(bodyRef.current, index);
+      if (next === null) return;
+      bodyRef.current = next;
+      setBody(next);
+      saverRef.current?.edit(next);
+    };
+    el.addEventListener("change", onChange);
+    return () => el.removeEventListener("change", onChange);
+  }, [preview, readOnly]);
 
   // Fallback positioning for browsers without CSS Anchor Positioning
   useEffect(() => {

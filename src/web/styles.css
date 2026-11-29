@@ -625,6 +625,35 @@ button:disabled {
   margin-top: 0.28em;
 }
 
+/* Checklist items: the box replaces the bullet; the tap area is 44px around a 20px box. */
+.editor-preview li:has(> .task-box, > p > .task-box) {
+  list-style: none;
+  margin-left: -1.4em;
+}
+
+.task-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -12px -8px -12px -12px;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.task-box input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--text);
+  cursor: inherit;
+}
+
+.task-box:has(input:disabled) {
+  cursor: default;
+}
+
 .editor-preview blockquote {
   margin: 1.2em 0;
   padding: 2px 0 2px 16px;

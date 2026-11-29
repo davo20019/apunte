@@ -1,3 +1,5 @@
+import { findTasks } from "./tasks.js";
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -43,11 +45,45 @@ export function isSafeUrl(href: string | null | undefined): boolean {
   }
 }
 
-export async function renderSafeMarkdown(markdown: string): Promise<string> {
+/**
+ * Markdown to safe HTML. With `tasks`, checklist boxes carry `data-task` (their order in the
+ * note) so a tap can tick that line; without it, or when the boxes cannot be matched to lines
+ * one for one, they are shown but cannot be changed.
+ */
+export async function renderSafeMarkdown(
+  markdown: string,
+  opts?: { tasks?: boolean },
+): Promise<string> {
   const { Marked } = await import("marked");
+  if (opts?.tasks) {
+    const lines = findTasks(markdown);
+    const seen: boolean[] = [];
+    const html = await parse(Marked, markdown, (checked) => {
+      const n = seen.push(checked) - 1;
+      return `<label class="task-box"><input type="checkbox" data-task="${n}"${checked ? " checked" : ""}></label>`;
+    });
+    const matches =
+      seen.length === lines.length && seen.every((checked, i) => lines[i]?.checked === checked);
+    if (matches) return html;
+  }
+  return parse(
+    Marked,
+    markdown,
+    (checked) => `<input type="checkbox" disabled${checked ? " checked" : ""}>`,
+  );
+}
+
+async function parse(
+  Marked: typeof import("marked").Marked,
+  markdown: string,
+  checkbox: (checked: boolean) => string,
+): Promise<string> {
   const instance = new Marked({ gfm: true, breaks: true });
   instance.use({
     renderer: {
+      checkbox({ checked }) {
+        return `${checkbox(checked)} `;
+      },
       html({ text }) {
         return escapeHtml(text);
       },

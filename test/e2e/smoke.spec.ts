@@ -129,4 +129,21 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.getByRole("button", { name: "Sign in with passkey" }).click();
   await expect(editor).toHaveValue("Read later https://example.com/a");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+
+  // 12. Tapping a checklist box in the preview ticks that exact line and saves it.
+  await page.goto("/new");
+  await editor.fill("# Shopping\n- [ ] milk\n- [ ] milk\n```\n- [ ] code\n```");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Preview" }).click();
+  const boxes = page.locator(".editor-preview input[type=checkbox]");
+  await expect(boxes).toHaveCount(2);
+  await boxes.nth(1).click();
+  await expect(boxes.nth(1)).toBeChecked();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+  const ticked = "# Shopping\n- [ ] milk\n- [x] milk\n```\n- [ ] code\n```";
+  const noteUrl = `/api/notes/${page.url().split("/n/")[1]}`;
+  await expect
+    .poll(async () => (await (await page.request.get(noteUrl)).json()).body, { timeout: 5000 })
+    .toBe(ticked);
 });
