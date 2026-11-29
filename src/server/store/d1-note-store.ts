@@ -185,6 +185,25 @@ function decodeSearchCursor(cursor: string): number {
   return Number.isInteger(n) && n >= 0 ? n : 0;
 }
 
+// What a save reports when this user has no note under the id: a version-0
+// placeholder that carries nothing from any stored note.
+function absentNote(userId: string, input: SaveNoteInput): Note {
+  return {
+    id: input.id,
+    userId,
+    title: "Untitled",
+    body: "",
+    path: null,
+    source: null,
+    sourceRef: null,
+    version: 0,
+    updatedBy: "owner",
+    createdAt: input.now,
+    updatedAt: input.now,
+    deletedAt: null,
+  };
+}
+
 export class D1NoteStore implements NoteStore {
   constructor(private readonly db: D1Database) {}
 
@@ -325,9 +344,10 @@ export class D1NoteStore implements NoteStore {
     if (input.force) {
       const existing = await this.getNoteAny(userId, input.id);
       if (!existing) {
+        // The id may belong to someone else: never overwrite, never throw.
         await this.db
           .prepare(
-            `INSERT INTO notes (id, user_id, title, body, path, source, source_ref, version, updated_by, created_at, updated_at, deleted_at)
+            `INSERT OR IGNORE INTO notes (id, user_id, title, body, path, source, source_ref, version, updated_by, created_at, updated_at, deleted_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULL)`,
           )
           .bind(
@@ -374,7 +394,7 @@ export class D1NoteStore implements NoteStore {
           .run();
       }
       const saved = await this.getNoteAny(userId, input.id);
-      if (!saved) throw new Error("Failed to reload saved note");
+      if (!saved) return { ok: false, conflict: absentNote(userId, input) };
       return { ok: true, note: saved };
     }
 
@@ -403,11 +423,9 @@ export class D1NoteStore implements NoteStore {
         return { ok: true, note: rowToNote(inserted) };
       }
 
+      // An id taken by another user answers like a note that is not there.
       const conflict = await this.getNoteAny(userId, input.id);
-      if (!conflict) {
-        throw new Error("Note ID conflict with inaccessible row");
-      }
-      return { ok: false, conflict };
+      return { ok: false, conflict: conflict ?? absentNote(userId, input) };
     }
 
     const hasPath = input.path !== undefined ? 1 : 0;
@@ -454,26 +472,7 @@ export class D1NoteStore implements NoteStore {
     }
 
     const conflict = await this.getNoteAny(userId, input.id);
-    if (!conflict) {
-      return {
-        ok: false,
-        conflict: {
-          id: input.id,
-          userId,
-          title: "Untitled",
-          body: "",
-          path: null,
-          source: null,
-          sourceRef: null,
-          version: 0,
-          updatedBy: "owner",
-          createdAt: input.now,
-          updatedAt: input.now,
-          deletedAt: null,
-        },
-      };
-    }
-    return { ok: false, conflict };
+    return { ok: false, conflict: conflict ?? absentNote(userId, input) };
   }
 
   async deleteNote(userId: string, id: string, now: number): Promise<boolean> {

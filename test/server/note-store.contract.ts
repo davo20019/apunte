@@ -356,6 +356,34 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
       expect(await store.deleteNote(u2, id, 2000)).toBe(false);
     });
 
+    it("saving under another user's note id is refused and leaves their note alone", async () => {
+      const store = await make();
+      const u1 = await store.ensureOwner(1000);
+      const u2 = "other-user-id";
+      const id = "00000000-0000-4000-8000-000000000015";
+      await store.saveNote(u1, { id, body: "# Secret", baseVersion: 0, actor: "owner", now: 1000 });
+      const before = await store.getNote(u1, id);
+
+      for (const baseVersion of [0, 1, 7]) {
+        for (const force of [false, true]) {
+          const res = await store.saveNote(u2, {
+            id,
+            body: "# Taken",
+            baseVersion,
+            actor: "owner",
+            now: 2000,
+            force,
+          });
+          expect(res.ok).toBe(false);
+          if (!res.ok) {
+            expect(res.conflict).toMatchObject({ id, userId: u2, body: "", version: 0 });
+          }
+          expect(await store.getNote(u1, id)).toEqual(before);
+          expect(await store.getNoteAny(u2, id)).toBeNull();
+        }
+      }
+    });
+
     it("ensureOwner twice returns the same id and leaves one row", async () => {
       const store = await make();
       expect(await store.getOwnerId()).toBeNull();

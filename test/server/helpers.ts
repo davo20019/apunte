@@ -73,3 +73,50 @@ export async function testApp(opts?: { setupCode?: string | null; now?: () => nu
     writeTokenId,
   };
 }
+
+// A second, paying account next to the owner, with its own session and tokens.
+export async function addUser(
+  deps: Deps,
+): Promise<{ userId: string; cookie: string; readToken: string; writeToken: string }> {
+  const now = deps.now();
+  const userId = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO users (id, created_at, email, plan, status, paid_until)
+     VALUES (?, ?, ?, 'paid', 'active', ?)`,
+  )
+    .bind(userId, now, `${userId}@test.dev`, now + 100 * 365 * 24 * 60 * 60 * 1000)
+    .run();
+
+  const sessionId = crypto.randomUUID();
+  await deps.notes.createSession(
+    await hashToken(sessionId),
+    userId,
+    now + 30 * 24 * 60 * 60 * 1000,
+  );
+
+  const read = newToken();
+  await deps.notes.createToken({
+    id: crypto.randomUUID(),
+    userId,
+    name: "Second Read",
+    hash: await read.hash,
+    scope: "read",
+    now,
+  });
+  const write = newToken();
+  await deps.notes.createToken({
+    id: crypto.randomUUID(),
+    userId,
+    name: "Second Write",
+    hash: await write.hash,
+    scope: "write",
+    now,
+  });
+
+  return {
+    userId,
+    cookie: `apunte_session=${sessionId}`,
+    readToken: read.plain,
+    writeToken: write.plain,
+  };
+}

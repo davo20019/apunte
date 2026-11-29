@@ -202,8 +202,9 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
   });
 
   app.post("/register/options", async (c) => {
-    const owner = await deps.notes.getOwnerId();
-    const passkeys = owner ? await deps.notes.listPasskeys(owner) : [];
+    // A signed-in user is told about their own passkeys only, never the owner's.
+    const target = c.get("registration").userId ?? (await deps.notes.getOwnerId());
+    const passkeys = target ? await deps.notes.listPasskeys(target) : [];
     const options = await generateRegistrationOptions({
       rpName: "Apunte",
       rpID: new URL(c.req.url).hostname,
