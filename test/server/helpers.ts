@@ -4,7 +4,7 @@ import { createApp } from "../../src/server/app.js";
 import { hashToken, newToken } from "../../src/server/auth/tokens.js";
 import { D1NoteStore } from "../../src/server/store/d1-note-store.js";
 import { R2FileStore } from "../../src/server/store/r2-file-store.js";
-import type { Deps, Principal } from "../../src/server/types.js";
+import type { Deps, HostedDeps, Principal } from "../../src/server/types.js";
 
 export async function freshDb(): Promise<D1Database> {
   await reset();
@@ -12,7 +12,12 @@ export async function freshDb(): Promise<D1Database> {
   return env.DB;
 }
 
-export async function testApp(opts?: { setupCode?: string | null; now?: () => number }): Promise<{
+export async function testApp(opts?: {
+  setupCode?: string | null;
+  now?: () => number;
+  ownerEmail?: string;
+  hosted?: (db: D1Database) => HostedDeps;
+}): Promise<{
   app: Hono<{ Variables: { principal: Principal } }>;
   deps: Deps;
   userId: string;
@@ -26,7 +31,7 @@ export async function testApp(opts?: { setupCode?: string | null; now?: () => nu
   const notes = new D1NoteStore(db);
   const nowFn = opts?.now ?? (() => Date.now());
   const now = nowFn();
-  const userId = await notes.ensureOwner(now);
+  const userId = await notes.ensureOwner(now, opts?.ownerEmail);
 
   const sessionId = crypto.randomUUID();
   await notes.createSession(await hashToken(sessionId), userId, now + 30 * 24 * 60 * 60 * 1000);
@@ -58,7 +63,7 @@ export async function testApp(opts?: { setupCode?: string | null; now?: () => nu
     files: new R2FileStore(env.FILES),
     setupCode: opts?.setupCode ?? null,
     now: nowFn,
-    hosted: null,
+    hosted: opts?.hosted ? opts.hosted(db) : null,
   };
 
   const app = createApp(deps);

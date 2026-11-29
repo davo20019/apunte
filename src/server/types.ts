@@ -1,3 +1,6 @@
+import type { AccountStore } from "./hosted/account-store.js";
+import type { Billing } from "./hosted/billing.js";
+import type { Mailer } from "./hosted/mailer.js";
 import type { FileStore } from "./store/file-store.js";
 import type { NoteStore } from "./store/note-store.js";
 
@@ -80,6 +83,9 @@ export interface User {
 
 // Set only when the install sells accounts; self-host leaves it null.
 export interface HostedDeps {
+  billing: Billing;
+  mailer: Mailer;
+  accounts: AccountStore;
   appUrl: string; // e.g. "https://app.example.com", no trailing slash
   priceLabel: string; // shown on the buy button and at checkout
   clientIp: (req: Request) => string;
