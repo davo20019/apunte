@@ -74,6 +74,7 @@ function noteToSummary(note: Note): NoteSummary {
 
 type ImportScreen = typeof import("./screens/Import.js").Import;
 type FoldersScreen = typeof import("./screens/Folders.js").Folders;
+type TrashScreen = typeof import("./screens/Trash.js").Trash;
 
 const keepIn = (folder: string | null) => (list: NoteSummary[]) =>
   folder ? list.filter((n) => inFolder(n.path, folder)) : list;
@@ -83,6 +84,7 @@ export function App() {
   const folder = listFolder.value;
   const [ImportView, setImportView] = useState<ImportScreen | null>(null);
   const [FoldersView, setFoldersView] = useState<FoldersScreen | null>(null);
+  const [TrashView, setTrashView] = useState<TrashScreen | null>(null);
   const [auth, setAuth] = useState<Auth>({
     checked: false,
     signedIn: false,
@@ -212,6 +214,12 @@ export function App() {
     void import("./screens/Folders.js").then((m) => setFoldersView(() => m.Folders));
   }, [current.screen, FoldersView]);
 
+  // So does Recently deleted.
+  useEffect(() => {
+    if (current.screen !== "trash" || TrashView) return;
+    void import("./screens/Trash.js").then((m) => setTrashView(() => m.Trash));
+  }, [current.screen, TrashView]);
+
   // The import screen and its parsers load only when someone opens it.
   useEffect(() => {
     if (current.screen !== "import" || ImportView) return;
@@ -326,6 +334,11 @@ export function App() {
     [query, fetchList],
   );
 
+  // A note back from Recently deleted takes its place in the list again.
+  const handleNoteRestored = useCallback(() => {
+    void fetchList(queryRef.current);
+  }, [fetchList]);
+
   const handleNoteDeleted = useCallback(
     (id: string) => {
       setNotes((prev) => {
@@ -385,6 +398,18 @@ export function App() {
         priceLabel={auth.priceLabel}
         onSignedIn={handleSignedIn}
       />
+    );
+  }
+
+  if (current.screen === "trash") {
+    return (
+      <div class="shell" data-view={current.id ? "detail" : "list"}>
+        {TrashView ? (
+          <TrashView id={current.id} lapsed={lapsed} onRestored={handleNoteRestored} />
+        ) : (
+          <aside class="pane-list" />
+        )}
+      </div>
     );
   }
 

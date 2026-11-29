@@ -3,6 +3,8 @@ import { signal } from "@preact/signals";
 export type Route =
   | { screen: "list"; folder: string | null }
   | { screen: "folders" }
+  /** Recently deleted, with one deleted note open or none. */
+  | { screen: "trash"; id: string | null }
   | { screen: "editor"; id: string }
   | { screen: "new" }
   | { screen: "share"; title: string; text: string; url: string }
@@ -25,6 +27,7 @@ export function parseRoute(urlOrPath: string): Route {
 
   if (path === "/") return { screen: "list", folder: url.searchParams.get("folder") || null };
   if (path === "/folders") return { screen: "folders" };
+  if (path === "/trash") return { screen: "trash", id: null };
   if (path === "/new") return { screen: "new" };
   if (path === "/share") {
     const get = (name: string) => url.searchParams.get(name) ?? "";
@@ -45,6 +48,10 @@ export function parseRoute(urlOrPath: string): Route {
   if (path.startsWith("/n/")) {
     const id = path.slice(3);
     if (UUID_RE.test(id)) return { screen: "editor", id };
+  }
+  if (path.startsWith("/trash/")) {
+    const id = path.slice(7);
+    if (UUID_RE.test(id)) return { screen: "trash", id };
   }
 
   return { screen: "list", folder: null };

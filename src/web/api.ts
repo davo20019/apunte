@@ -1,4 +1,4 @@
-import type { Note, NoteSummary, Scope, TokenInfo } from "../server/types.js";
+import type { Note, NoteSummary, Scope, TokenInfo, TrashedNote } from "../server/types.js";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -115,6 +115,13 @@ export const api = {
     return { ok: true, note: data as Note };
   },
   remove: (id: string) => empty(notePath(id), "DELETE"),
+  trash: (cursor?: string) =>
+    json<{ notes: TrashedNote[]; nextCursor: string | null }>(
+      `/api/trash${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+    ),
+  trashCount: () => json<{ count: number }>("/api/trash/count"),
+  trashNote: (id: string) => json<Note>(`/api/trash/${encodeURIComponent(id)}`),
+  restore: (id: string) => json<Note>(`${notePath(id)}/restore`, "POST"),
   /** Creates an imported note with its folder, source and dates; "exists" when it is already there. */
   async importNote(
     id: string,

@@ -264,4 +264,37 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.getByLabel("Search notes").fill("Soup");
   await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
+
+  // 15. Recently deleted: delete a note, find it there, read it, restore it.
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Recently deleted" })).toHaveCount(0);
+  await page.locator(".note-row", { hasText: "Soup" }).click();
+  await expect(editor).toHaveValue(/^# Soup/);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
+  await expect(page.locator(".note-row-title", { hasText: "Soup" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Folders" }).click();
+  const trashRow = page.getByRole("link", { name: /Recently deleted/ });
+  await expect(trashRow.locator(".folder-count")).toHaveText("1");
+  await trashRow.click();
+  await expect(page).toHaveURL(/\/trash$/);
+  await expect(page.getByText("Notes are erased 30 days after you delete them.")).toBeVisible();
+  const soupRow = page.locator(".note-row", { hasText: "Soup" });
+  await expect(soupRow.locator(".note-row-meta")).toHaveText("30 days left");
+  await soupRow.click();
+  await expect(page).toHaveURL(/\/trash\/[0-9a-f-]{36}$/);
+  await expect(page.getByLabel("Deleted note")).toContainText("Lentils and lemon");
+  await expect(page.getByLabel("Note content")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More actions" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Restore" }).click();
+  await expect(page).toHaveURL(/\/n\/[0-9a-f-]{36}$/);
+  await expect(editor).toHaveValue(/^# Soup/);
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
+  await page.getByRole("button", { name: "Folders" }).click();
+  await expect(page.getByRole("link", { name: "All notes" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Recently deleted/ })).toHaveCount(0);
 });

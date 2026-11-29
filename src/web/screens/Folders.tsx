@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "../api.js";
 import { getCachedFolders, setCachedFolders } from "../cache.js";
 import { buildFolderTree, type FolderCount, flattenTree } from "../folder-tree.js";
-import { IconChevron, IconFolder } from "../icons.js";
+import { IconChevron, IconFolder, IconTrash } from "../icons.js";
 import { listHref, navigate } from "../router.js";
 
 /** The folders, shown from the device at once and then refreshed. */
@@ -33,8 +33,29 @@ export function useFolders(): FolderCount[] | null {
   return folders;
 }
 
+/** How many notes are in Recently deleted; null until the server answers. */
+function useTrashCount(): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .trashCount()
+      .then((res) => {
+        if (!cancelled) setCount(res.count);
+      })
+      .catch(() => {
+        // Offline: the row stays hidden.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return count;
+}
+
 export function Folders() {
   const folders = useFolders();
+  const trashCount = useTrashCount();
   const rows = folders ? flattenTree(buildFolderTree(folders)) : [];
 
   function open(e: MouseEvent, href: string) {
@@ -86,6 +107,18 @@ export function Folders() {
             <p class="folders-empty">No folders yet. Move a note to one from its ⋯ menu.</p>
           )
         )}
+        {trashCount ? (
+          <ul class="settings-card folder-group">
+            <li>
+              <a class="folder-row" href="/trash" onClick={(e) => open(e, "/trash")}>
+                <IconTrash class="folder-icon" />
+                <span class="folder-name">Recently deleted</span>
+                <span class="folder-count">{trashCount}</span>
+                <IconChevron class="folder-chevron" />
+              </a>
+            </li>
+          </ul>
+        ) : null}
       </div>
     </aside>
   );

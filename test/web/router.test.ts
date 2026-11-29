@@ -8,6 +8,9 @@ describe("router", () => {
     expect(parseRoute("/")).toEqual({ screen: "list", folder: null });
     expect(parseRoute(`/n/${UUID}`)).toEqual({ screen: "editor", id: UUID });
     expect(parseRoute("/new")).toEqual({ screen: "new" });
+    expect(parseRoute("/trash")).toEqual({ screen: "trash", id: null });
+    expect(parseRoute(`/trash/${UUID}`)).toEqual({ screen: "trash", id: UUID });
+    expect(parseRoute("/trash/nope")).toEqual({ screen: "list", folder: null });
     expect(parseRoute("/settings")).toEqual({ screen: "settings" });
     expect(parseRoute("/import")).toEqual({ screen: "import" });
     expect(parseRoute("/new")).toEqual({ screen: "new" });
