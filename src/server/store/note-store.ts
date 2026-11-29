@@ -6,6 +6,7 @@ import type {
   SaveResult,
   Scope,
   TokenInfo,
+  TrashedNote,
   User,
 } from "../types.js";
 
@@ -30,6 +31,18 @@ export interface NoteStore {
   getNoteAny(userId: string, id: string): Promise<Note | null>;
   saveNote(userId: string, input: SaveNoteInput): Promise<SaveResult>;
   deleteNote(userId: string, id: string, now: number): Promise<boolean>;
+  // Recently deleted: notes deleted after `since`, newest deleted first.
+  listTrash(
+    userId: string,
+    opts: { since: number; cursor?: string; limit: number },
+  ): Promise<{ notes: TrashedNote[]; nextCursor: string | null }>;
+  countTrash(userId: string, since: number): Promise<number>;
+  // A note deleted after `since`.
+  getTrashedNote(userId: string, id: string, since: number): Promise<Note | null>;
+  // Brings back a note deleted after `since`, with its version bumped; null when there is none.
+  restoreNote(userId: string, id: string, since: number): Promise<Note | null>;
+  // Erases up to `limit` notes, of any user, deleted at or before `before`. Returns how many.
+  purgeTrash(before: number, limit: number): Promise<number>;
   findBySourceRef(userId: string, source: string, sourceRef: string): Promise<Note | null>;
   allNotes(
     userId: string,

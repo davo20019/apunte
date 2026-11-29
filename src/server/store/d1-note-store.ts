@@ -7,6 +7,7 @@ import type {
   SaveResult,
   Scope,
   TokenInfo,
+  TrashedNote,
   User,
 } from "../types.js";
 import { toFtsQuery } from "./fts.js";
@@ -505,6 +506,82 @@ export class D1NoteStore implements NoteStore {
       .bind(now, id, userId)
       .run();
     return res.meta.changes > 0;
+  }
+
+  async listTrash(
+    userId: string,
+    opts: { since: number; cursor?: string; limit: number },
+  ): Promise<{ notes: TrashedNote[]; nextCursor: string | null }> {
+    const limit = Math.max(1, opts.limit);
+    const decoded = opts.cursor ? decodeListCursor(opts.cursor) : null;
+    const stmt = decoded
+      ? this.db
+          .prepare(
+            `SELECT * FROM notes
+             WHERE user_id = ? AND deleted_at > ?
+               AND (deleted_at < ? OR (deleted_at = ? AND id < ?))
+             ORDER BY deleted_at DESC, id DESC
+             LIMIT ?`,
+          )
+          .bind(userId, opts.since, decoded.updatedAt, decoded.updatedAt, decoded.id, limit + 1)
+      : this.db
+          .prepare(
+            `SELECT * FROM notes
+             WHERE user_id = ? AND deleted_at > ?
+             ORDER BY deleted_at DESC, id DESC
+             LIMIT ?`,
+          )
+          .bind(userId, opts.since, limit + 1);
+    const { results } = await stmt.all<NoteRow & { deleted_at: number }>();
+    const hasMore = results.length > limit;
+    const page = hasMore ? results.slice(0, limit) : results;
+    const last = page[page.length - 1];
+    return {
+      notes: page.map((r) => ({ ...rowToSummary(r), deletedAt: r.deleted_at })),
+      nextCursor: hasMore && last ? encodeListCursor(last.deleted_at, last.id) : null,
+    };
+  }
+
+  async countTrash(userId: string, since: number): Promise<number> {
+    const row = await this.db
+      .prepare("SELECT COUNT(*) AS n FROM notes WHERE user_id = ? AND deleted_at > ?")
+      .bind(userId, since)
+      .first<{ n: number }>();
+    return row ? row.n : 0;
+  }
+
+  async getTrashedNote(userId: string, id: string, since: number): Promise<Note | null> {
+    const row = await this.db
+      .prepare("SELECT * FROM notes WHERE id = ? AND user_id = ? AND deleted_at > ?")
+      .bind(id, userId, since)
+      .first<NoteRow>();
+    return row ? rowToNote(row) : null;
+  }
+
+  async restoreNote(userId: string, id: string, since: number): Promise<Note | null> {
+    const row = await this.db
+      .prepare(
+        `UPDATE notes SET deleted_at = NULL, version = version + 1
+         WHERE id = ? AND user_id = ? AND deleted_at > ?
+         RETURNING *`,
+      )
+      .bind(id, userId, since)
+      .first<NoteRow>();
+    return row ? rowToNote(row) : null;
+  }
+
+  async purgeTrash(before: number, limit: number): Promise<number> {
+    // The delete trigger takes each note out of the search index too. Counted from RETURNING,
+    // since the reported changes include the trigger's writes.
+    const { results } = await this.db
+      .prepare(
+        `DELETE FROM notes WHERE rowid IN (
+           SELECT rowid FROM notes WHERE deleted_at IS NOT NULL AND deleted_at <= ? LIMIT ?
+         ) RETURNING id`,
+      )
+      .bind(before, Math.max(1, limit))
+      .all<{ id: string }>();
+    return results.length;
   }
 
   async findBySourceRef(userId: string, source: string, sourceRef: string): Promise<Note | null> {

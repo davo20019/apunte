@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { normalizeFolder } from "../../shared/folder.js";
+import { TRASH_MS } from "../../shared/trash.js";
 import { NOTE_LIMIT, requireWritable } from "../account.js";
 import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
 import type { Deps, Principal, SaveNoteInput } from "../types.js";
@@ -156,6 +157,25 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     const id = c.req.param("id");
     await deps.notes.deleteNote(principal.userId, id, deps.now());
     return c.body(null, 204);
+  });
+
+  // Brings a note back from Recently deleted. Session only, like deleting.
+  app.post("/:id/restore", requireWritable(deps), requireSession, async (c) => {
+    const principal = c.get("principal");
+    const id = c.req.param("id");
+    const since = deps.now() - TRASH_MS;
+    if (!(await deps.notes.getTrashedNote(principal.userId, id, since))) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    // Deleted notes do not count toward the limit, so bringing one back must fit under it.
+    if (deps.hosted && (await deps.notes.getUser(principal.userId))?.plan === "paid") {
+      if ((await deps.notes.countNotes(principal.userId)) >= NOTE_LIMIT) {
+        return c.json({ error: "note_limit" }, 403);
+      }
+    }
+    const note = await deps.notes.restoreNote(principal.userId, id, since);
+    if (!note) return c.json({ error: "not_found" }, 404);
+    return c.json(note);
   });
 
   return app;

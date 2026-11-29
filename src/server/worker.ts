@@ -5,6 +5,7 @@ import { FakeBilling } from "./hosted/fake-billing.js";
 import { runJobs } from "./hosted/jobs.js";
 import { MemoryMailer } from "./hosted/mailer.js";
 import { StripeBilling } from "./hosted/stripe-billing.js";
+import { purgeTrash } from "./purge.js";
 import { D1NoteStore } from "./store/d1-note-store.js";
 import { R2FileStore } from "./store/r2-file-store.js";
 import type { Deps, HostedDeps } from "./types.js";
@@ -163,8 +164,14 @@ export default {
     return createApp(depsFor(env, built.hosted)).fetch(request);
   },
 
-  // The cron trigger. Self-host has no trigger and nothing to do.
+  // The cron trigger. Both modes erase notes deleted 30 days ago; hosted mode also runs its jobs.
   async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext) {
+    try {
+      await purgeTrash(new D1NoteStore(env.DB), Date.now());
+    } catch (err) {
+      // The hosted jobs still run; the next run tries the purge again.
+      console.error(`purge: ${(err as Error).name}: ${(err as Error).message}`);
+    }
     const built = buildHosted(env, null);
     if (!built.ok || !built.hosted) return;
     const deps = depsFor(env, built.hosted);

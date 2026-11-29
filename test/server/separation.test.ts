@@ -35,8 +35,13 @@ const ROUTES: Record<string, "notes" | "files" | "settings" | "public" | "guard"
   "GET /api/notes/:id": "notes",
   "PUT /api/notes/:id": "notes",
   "DELETE /api/notes/:id": "notes",
+  "POST /api/notes/:id/restore": "notes",
   "ALL /api/folders/*": "guard",
   "GET /api/folders": "notes",
+  "ALL /api/trash/*": "guard",
+  "GET /api/trash": "notes",
+  "GET /api/trash/count": "notes",
+  "GET /api/trash/:id": "notes",
   "GET /api/export": "notes",
   "GET /api/files": "files",
   "PUT /api/files/*": "files",
@@ -70,6 +75,8 @@ const TOOLS = ["append_to_note", "create_note", "get_note", "search_notes", "upd
 
 const ORIGIN = "https://apunte.example";
 const NOTE_A = "00000000-0000-4000-8000-00000000000a";
+// A's note in Recently deleted.
+const TRASHED_A = "00000000-0000-4000-8000-0000000000da";
 const UNKNOWN = "00000000-0000-4000-8000-0000000000ff";
 const FILE_A = "private/a.txt";
 const SECRET = "xylophone";
@@ -97,6 +104,15 @@ async function world() {
     path: FOLDER_A,
     now,
   });
+  await deps.notes.saveNote(a.userId, {
+    id: TRASHED_A,
+    body: `# Alpha plans, deleted\n${SECRET}`,
+    baseVersion: 0,
+    actor: "owner",
+    path: FOLDER_A,
+    now,
+  });
+  await deps.notes.deleteNote(a.userId, TRASHED_A, now);
   const fileBytes = new TextEncoder().encode(FILE_A_TEXT);
   const stored = await deps.files.put(a.userId, FILE_A, fileBytes.buffer, "text/plain");
   await deps.notes.addBytes(a.userId, stored.size);
@@ -136,6 +152,7 @@ async function world() {
     const file = await deps.files.get(a.userId, FILE_A);
     return {
       note: await deps.notes.getNoteAny(a.userId, NOTE_A),
+      trashed: await deps.notes.getNoteAny(a.userId, TRASHED_A),
       count: await deps.notes.countNotes(a.userId),
       file: file ? await new Response(file.body).text() : null,
       fileType: file?.contentType,
@@ -374,6 +391,28 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
       expect((await w.deps.notes.getNote(w.a.userId, NOTE_A))?.body).toBe(BODY_A);
     });
 
+    it("trash: A's deleted note is never listed, read, counted or restored", async () => {
+      const w = await world();
+      const list = await clean(req(w, cred, "GET", "/api/trash"));
+      const count = await clean(req(w, cred, "GET", "/api/trash/count"));
+      const read = await clean(req(w, cred, "GET", `/api/trash/${TRASHED_A}`));
+      const unknown = await clean(req(w, cred, "GET", `/api/trash/${UNKNOWN}`));
+      const restore = await clean(req(w, cred, "POST", `/api/notes/${TRASHED_A}/restore`));
+      const restoreUnknown = await clean(req(w, cred, "POST", `/api/notes/${UNKNOWN}/restore`));
+      if (isSession) {
+        expect(JSON.parse(list.text)).toEqual({ notes: [], nextCursor: null });
+        expect(JSON.parse(count.text)).toEqual({ count: 0 });
+        expect(read).toEqual({ status: 404, text: JSON.stringify({ error: "not_found" }) });
+        expect(restore).toEqual({ status: 404, text: JSON.stringify({ error: "not_found" }) });
+      } else {
+        // Agents never reach Recently deleted at all.
+        for (const res of [list, count, read, restore]) expect(res.status).toBe(403);
+      }
+      expect(read).toEqual(unknown);
+      expect(restore).toEqual(restoreUnknown);
+      await w.expectAUnchanged();
+    });
+
     it("files: A's key is not there for B, and B's own file under that key is separate", async () => {
       const w = await world();
       expect((await clean(req(w, cred, "GET", `/files/${FILE_A}`))).status).toBe(404);
@@ -561,6 +600,21 @@ describe("the other way round", () => {
     expect(((await listA.json()) as { notes: { id: string }[] }).notes.map((n) => n.id)).toEqual([
       NOTE_A,
     ]);
+    // B's deleted note stays in B's Recently deleted.
+    await w.app.request(`${ORIGIN}/api/notes/${noteB}`, {
+      method: "DELETE",
+      headers: { Cookie: w.b.cookie, Origin: ORIGIN },
+    });
+    const trashA = await w.app.request(`${ORIGIN}/api/trash`, { headers: asA });
+    expect(((await trashA.json()) as { notes: { id: string }[] }).notes.map((n) => n.id)).toEqual([
+      TRASHED_A,
+    ]);
+    const restoreB = await w.app.request(`${ORIGIN}/api/notes/${noteB}/restore`, {
+      method: "POST",
+      headers: asA,
+    });
+    expect(restoreB.status).toBe(404);
+    expect((await w.deps.notes.getNoteAny(w.b.userId, noteB))?.deletedAt).not.toBeNull();
     const filesA = await w.app.request(`${ORIGIN}/api/files`, { headers: asA });
     expect(((await filesA.json()) as { keys: string[] }).keys).toEqual([FILE_A]);
   });

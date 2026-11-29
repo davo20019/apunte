@@ -28,6 +28,11 @@ export interface NoteSummary {
   snippet: string;
 }
 
+/** A note in Recently deleted. */
+export interface TrashedNote extends NoteSummary {
+  deletedAt: number;
+}
+
 export interface SaveNoteInput {
   id: string;
   body: string;

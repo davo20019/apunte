@@ -9,6 +9,9 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*", "/files/*", "/mcp"]
   },
+  // Every ten minutes: erases notes deleted more than 30 days ago, and in hosted
+  // mode also runs the account jobs (emails, lapsing, deleting).
+  "triggers": { "crons": ["*/10 * * * *"] },
   "d1_databases": [
     {
       "binding": "DB",
@@ -25,7 +28,6 @@
   ]
   // Hosted mode (paid accounts): uncomment the block below, then set the real
   // values in .dev.vars / `wrangler secret put`. Never put secrets in this file.
-  // "triggers": { "crons": ["*/10 * * * *"] },
   // "send_email": [{ "name": "MAIL" }],
   // "vars": {
   //   "HOSTED": "1",
