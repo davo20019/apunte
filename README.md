@@ -90,16 +90,29 @@ Available MCP tools:
 
 You can also call the JSON API directly with the same `Authorization: Bearer <your-token>` header (`GET /api/notes`, `GET /api/notes/:id`, `PUT /api/notes/:id`, `PUT /api/files/:key`, `DELETE /api/files/:key`, `GET /files/:key`, `GET /api/export`). Deleting a file needs a write token.
 
-## Import from Notion
+## Import from other apps
 
-Export your Notion workspace as **Markdown & CSV** (with subpages). Preview what will be imported with `--dry-run`, then import using a write-scope token:
+Each importer takes an export, uses a write-scope token, and accepts `--dry-run` to preview what will be imported:
 
 ```sh
 npm run import:notion -- ./notion-export.zip --url https://<your-worker-domain> --token <write-token> --dry-run
 npm run import:notion -- ./notion-export.zip --url https://<your-worker-domain> --token <write-token>
 ```
 
-Re-running is safe: notes already imported (including deleted ones) are skipped unless you pass `--force`.
+- **Notion:** export your workspace as **Markdown & CSV** (with subpages).
+- **Evernote:** export notebooks as `.enex`, then pass one `.enex`, a folder of them, or a `.zip`. Each notebook becomes a folder; tags, source URLs, checklists and attachments come along.
+
+  ```sh
+  npm run import:evernote -- ./Evernote --url https://<your-worker-domain> --token <write-token>
+  ```
+
+- **Google Keep:** download Keep from [Google Takeout](https://takeout.google.com) and pass the `.zip` or the unpacked folder. The first label becomes the folder, archived notes go under `Archive`, and trashed notes are left out unless you pass `--include-trashed`.
+
+  ```sh
+  npm run import:keep -- ./takeout.zip --url https://<your-worker-domain> --token <write-token>
+  ```
+
+Original created and updated dates are kept. Re-running is safe: notes already imported (including deleted ones) are skipped unless you pass `--force`.
 
 ## Export your notes
 

@@ -69,6 +69,17 @@ function dirEntries(files: Map<string, Uint8Array>): Map<string, string[]> {
   return result;
 }
 
+/** One-line markdown link label: whitespace collapsed, brackets escaped. */
+function escapeLabel(value: string): string {
+  return value.replace(/\s+/g, " ").replace(/[[\]]/g, (c) => `\\${c}`);
+}
+
+/** True when `candidate` sits directly in `dir` (no `..` escape out of the note's folder). */
+function insideDir(candidate: string, dir: string): boolean {
+  if (candidate === ".." || candidate.startsWith("../")) return false;
+  return posix.dirname(candidate) === dir;
+}
+
 function findCaseInsensitive(paths: string[], target: string): string | undefined {
   const wanted = target.toLowerCase();
   return paths.find((path) => path.toLowerCase() === wanted);
@@ -101,8 +112,9 @@ function resolveAttachment(
   } catch {}
 
   for (const variant of variants) {
+    if (variant.split("/").includes("..")) continue;
     const candidate = posix.join(dir, variant).normalize("NFC");
-    if (files.has(candidate)) return candidate;
+    if (insideDir(candidate, dir) && files.has(candidate)) return candidate;
   }
 
   const names = attachmentNames(filePath);
@@ -181,7 +193,7 @@ function renderAttachments(
     }
     const actualPath = resolveAttachment(filePath, jsonPath, files, entries);
     if (actualPath === undefined) {
-      lines.push(`[Missing attachment: ${filePath}]`);
+      lines.push(`[Missing attachment: ${escapeLabel(filePath)}]`);
       continue;
     }
     referenced.add(actualPath);
@@ -193,10 +205,9 @@ function renderAttachments(
       isObject(item) ? text(item.mimetype) : undefined,
     );
     if (!uploads.has(key)) uploads.set(key, { key, data, contentType });
+    const label = escapeLabel(actualName);
     lines.push(
-      contentType.startsWith("image/")
-        ? `![${actualName}](/files/${key})`
-        : `[${actualName}](/files/${key})`,
+      contentType.startsWith("image/") ? `![${label}](/files/${key})` : `[${label}](/files/${key})`,
     );
   }
   return lines.join("\n").trim();
@@ -218,7 +229,7 @@ function renderAnnotations(value: unknown, body: string): string {
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
     seen.add(url);
-    const label = text(item.title)?.trim() || url;
+    const label = escapeLabel(text(item.title)?.trim() || url);
     const description = text(item.description)?.trim();
     lines.push(`- [${label}](${url})${description ? ` — ${description}` : ""}`);
   }
@@ -343,7 +354,7 @@ export function planKeepImport(input: Map<string, Uint8Array>, opts?: KeepPlanOp
       referenced,
       uploads,
     );
-    const givenTitle = text(note.title)?.trim() ?? "";
+    const givenTitle = (text(note.title) ?? "").replace(/\s+/g, " ").trim();
     const preview = [originalText, listBody, attachmentBody].filter((part) => part !== "");
     const annotations = renderAnnotations(note.annotations, preview.join("\n\n"));
     if (givenTitle === "" && preview.length === 0 && annotations === "") {

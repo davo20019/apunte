@@ -135,7 +135,7 @@ Tokens cannot delete notes or files, create other tokens or touch login. Every n
 
 - **Export in the app:** a zip of `.md` files.
 - **Full export script:** every note and every file, with links rewritten to work on disk. This is also how you move to another host.
-- **Notion import script:** reads a Notion export and creates notes and files through the API.
+- **Import scripts:** read a Notion, Evernote (`.enex`) or Google Keep (Takeout) export and create notes and files through the API, keeping dates, folders and attachments. Re-runs skip what is already there.
 
 Scripts talk to the API with a token, so they work against any Apunte, wherever it runs.
 
@@ -226,7 +226,7 @@ src/server/
     jobs.ts                                 what the cron trigger runs
     index.ts                                mounts the routes
 src/web/             the web app
-scripts/             Notion import, full export, size check, e2e server
+scripts/             Notion, Evernote and Keep import, full export, size check, e2e server
 legal/               draft terms and privacy page for a hosted install
 test/                server, web, script and end-to-end tests
 ```

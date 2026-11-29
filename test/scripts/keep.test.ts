@@ -567,3 +567,58 @@ describe("runKeepImport", () => {
     expect(lines.at(-1)).toBe(result.failed[0]);
   });
 });
+
+describe("planKeepImport hardening", () => {
+  it("does not resolve an attachment path that climbs out of the note folder", () => {
+    const hardened = planKeepImport(
+      new Map([
+        [
+          "Takeout/Keep/Escape.json",
+          jsonNote({
+            title: "Escape",
+            attachments: [{ filePath: "../secret.png", mimetype: "image/png" }],
+          }),
+        ],
+        ["Takeout/secret.png", IMAGE],
+      ]),
+    );
+    const note = noteByTitle(hardened, "Escape");
+    expect(note.body).toContain("[Missing attachment: ../secret.png]");
+    expect(note.body).not.toContain("/files/");
+    expect(hardened.files).toEqual([]);
+    expect(skipped(hardened, "Takeout/secret.png")).toBe("not referenced by any note");
+  });
+
+  it("escapes brackets and collapses whitespace in attachment and link labels", () => {
+    const hardened = planKeepImport(
+      new Map([
+        [
+          "Takeout/Keep/Brackets.json",
+          jsonNote({
+            title: "Brackets",
+            textContent: "see links",
+            attachments: [{ filePath: "shot [1].png", mimetype: "image/png" }],
+            annotations: [{ url: "https://example.com/a", title: "Docs [beta]\n  page" }],
+          }),
+        ],
+        ["Takeout/Keep/shot [1].png", IMAGE],
+      ]),
+    );
+    const body = noteByTitle(hardened, "Brackets").body;
+    const key = fileKey("keep", "shot [1].png", IMAGE);
+    expect(body).toContain(`![shot \\[1\\].png](/files/${key})`);
+    expect(body).toContain("- [Docs \\[beta\\] page](https://example.com/a)");
+  });
+
+  it("keeps a title with embedded line breaks on one heading line", () => {
+    const hardened = planKeepImport(
+      new Map([
+        [
+          "Takeout/Keep/Multi.json",
+          jsonNote({ title: "Shopping\nlist  for\r\nweekend", textContent: "milk" }),
+        ],
+      ]),
+    );
+    expect(hardened.notes[0]?.body).toBe("# Shopping list for weekend\n\nmilk\n");
+  });
+});
