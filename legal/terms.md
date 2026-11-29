@@ -76,7 +76,7 @@ A token gives an AI assistant access to your notes with the scope you choose. Yo
 
 ## Your passkeys
 
-You sign in with passkeys; there are no passwords. If you lose every passkey, you can get back in through a link sent to your account's email address. Keep that address working.
+You sign in with passkeys; there are no passwords. You can also ask for a one-time sign-in link by email, and if you lose every passkey, you can get back in through a link sent to your account's email address. Keep that address working.
 
 ## The service
 

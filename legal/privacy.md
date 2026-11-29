@@ -34,7 +34,7 @@ Payments are handled by the payment provider, Stripe. Your card details are held
 
 ## Email
 
-Apunte sends only these emails: a link to finish setting up your account, a link to get back in if you lose your passkey, a notice that your plan has ended, and a warning before an account is deleted. There is no marketing email and no tracking in emails. Email is sent through Cloudflare.
+Apunte sends only these emails: a welcome when your account is ready, a link to finish setting up your account, a sign-in link when you ask for one, a link to get back in if you lose your passkey, a notice that your plan has ended, and a warning before an account is deleted. There is no marketing email and no tracking in emails. Email is sent through Cloudflare.
 
 ## Export and delete, any time
 
