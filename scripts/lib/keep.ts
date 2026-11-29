@@ -17,8 +17,9 @@ export interface KeepPlanOptions {
   includeTrashed?: boolean;
 }
 
+// Fields specific to Google Keep Takeout notes ("title" alone is omitted because other
+// Takeout exports such as Google Photos sidecars also use "title").
 const KEEP_FIELDS = [
-  "title",
   "textContent",
   "textContentHtml",
   "listContent",
@@ -30,6 +31,7 @@ const KEEP_FIELDS = [
   "createdTimestampUsec",
   "userEditedTimestampUsec",
   "labels",
+  "color",
 ] as const;
 
 const FORMATTING_TAGS = /<(?:b|strong|i|em|h[1-6]|ul|ol|li|a|s|strike|del|code|pre|blockquote)\b/i;
@@ -231,7 +233,8 @@ function renderAnnotations(value: unknown, body: string): string {
     seen.add(url);
     const label = escapeLabel(text(item.title)?.trim() || url);
     const description = text(item.description)?.trim();
-    lines.push(`- [${label}](${url})${description ? ` — ${description}` : ""}`);
+    const safeHref = url.replace(/\s+/g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");
+    lines.push(`- [${label}](${safeHref})${description ? ` — ${description}` : ""}`);
   }
   return lines.join("\n").trim();
 }

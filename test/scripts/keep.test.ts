@@ -621,4 +621,41 @@ describe("planKeepImport hardening", () => {
     );
     expect(hardened.notes[0]?.body).toBe("# Shopping list for weekend\n\nmilk\n");
   });
+
+  it("ignores non-Keep Takeout JSON files that only happen to have a title field", () => {
+    const hardened = planKeepImport(
+      new Map([
+        [
+          "Takeout/Google Photos/IMG_001.jpg.json",
+          jsonNote({ title: "IMG_001.jpg", photoTakenTime: { timestamp: "1700000000" } }),
+        ],
+        ["Takeout/Keep/Real.json", jsonNote({ title: "Real", textContent: "hello" })],
+      ]),
+    );
+    expect(hardened.notes).toHaveLength(1);
+    expect(hardened.notes[0]?.body).toBe("# Real\n\nhello\n");
+    expect(skipped(hardened, "Takeout/Google Photos/IMG_001.jpg.json")).toBe(
+      "not a Keep note JSON",
+    );
+  });
+
+  it("encodes parentheses in annotation URLs so markdown links stay valid", () => {
+    const hardened = planKeepImport(
+      new Map([
+        [
+          "Takeout/Keep/Wiki.json",
+          jsonNote({
+            title: "Wiki",
+            textContent: "ref",
+            annotations: [
+              { title: "Markdown", url: "https://en.wikipedia.org/wiki/Markdown_(markup)" },
+            ],
+          }),
+        ],
+      ]),
+    );
+    expect(hardened.notes[0]?.body).toContain(
+      "- [Markdown](https://en.wikipedia.org/wiki/Markdown_%28markup%29)",
+    );
+  });
 });

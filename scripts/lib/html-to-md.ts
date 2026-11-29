@@ -203,6 +203,8 @@ function parseHtml(html: string): ElementNode {
   };
 
   const n = html.length;
+  // Once a closing tag isn't found anywhere in the remainder, don't rescan to EOF on repeats.
+  const missingClosingTags = new Set<string>();
   let i = 0;
   while (i < n) {
     const lt = html.indexOf("<", i);
@@ -312,10 +314,13 @@ function parseHtml(html: string): ElementNode {
 
     if (SKIPPED_TAGS.has(tag)) {
       if (selfClosing) continue;
-      const end = findClosingTag(html, tag, i);
+      const end = missingClosingTags.has(tag) ? -1 : findClosingTag(html, tag, i);
       // A <head> or <title> with no end tag only loses the tag itself, not the rest of the page.
       if (end !== -1) i = end;
-      else if (tag === "script" || tag === "style") i = n;
+      else {
+        missingClosingTags.add(tag);
+        if (tag === "script" || tag === "style") i = n;
+      }
       continue;
     }
 

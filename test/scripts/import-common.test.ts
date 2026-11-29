@@ -654,6 +654,8 @@ describe("htmlToMarkdown", () => {
       `<pre>${"\n".repeat(100_000)}a${" ".repeat(100_000)}</pre>`,
       `<p a=${"=".repeat(100_000)}>`,
       `<!--${"-".repeat(100_000)}`,
+      "<title>".repeat(60_000),
+      "<head>".repeat(60_000),
     ];
     for (const html of hostile) {
       const started = Date.now();
