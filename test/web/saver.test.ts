@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Note } from "../../src/server/types.js";
+import { ApiError, type api } from "../../src/web/api.js";
+import { loadDraft, saveDraft } from "../../src/web/drafts.js";
+import { createSaver, resumeDrafts } from "../../src/web/saver.js";
+
+const note = (body = "Title", version = 2): Note => ({
+  id: "note",
+  userId: "owner",
+  title: "Title",
+  body,
+  version,
+  path: null,
+  source: null,
+  sourceRef: null,
+  updatedBy: "owner",
+  createdAt: 1,
+  updatedAt: 2,
+  deletedAt: null,
+});
+
+function setup(put = vi.fn<typeof api.put>().mockResolvedValue({ ok: true, note: note() })) {
+  const onStatus = vi.fn();
+  const onConflict = vi.fn();
+  const saver = createSaver({
+    id: "note",
+    baseVersion: 1,
+    put,
+    newId: () => "copy",
+    onStatus,
+    onConflict,
+  });
+  return { saver, put, onStatus, onConflict };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  localStorage.clear();
+});
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+
+describe("saver", () => {
+  it("debounces five edits into the latest body", async () => {
+    const { saver, put } = setup();
+    for (const body of ["a", "b", "c", "d", "last"]) saver.edit(body);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(put).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(put).toHaveBeenCalledExactlyOnceWith("note", "last", 1);
+  });
+
+  it("writes a draft immediately and clears it after saving", async () => {
+    const { saver } = setup();
+    saver.edit("local");
+    expect(loadDraft("note")).toMatchObject({ body: "local", baseVersion: 1 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(loadDraft("note")).toBeNull();
+  });
+
+  it("reports Saving then Saved", async () => {
+    const { saver, onStatus } = setup();
+    saver.edit("local");
+    await saver.flush();
+    expect(onStatus.mock.calls).toEqual([["Saving"], ["Saved"]]);
+  });
+
+  it("retains failed drafts and retries after 2000 ms", async () => {
+    const { saver, put, onStatus } = setup();
+    put.mockRejectedValueOnce(new Error("offline"));
+    saver.edit("local");
+    await saver.flush();
+    expect(onStatus).toHaveBeenLastCalledWith("Not saved — retrying");
+    expect(loadDraft("note")?.body).toBe("local");
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(put).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(loadDraft("note")).toBeNull();
+  });
+
+  it("sends a mid-request edit with the bumped version and flush waits for it", async () => {
+    const { saver, put } = setup();
+    let resolve!: (value: Awaited<ReturnType<typeof api.put>>) => void;
+    put.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    saver.edit("first");
+    const flushed = saver.flush();
+    saver.edit("second");
+    expect(put).toHaveBeenCalledTimes(1);
+    resolve({ ok: true, note: note("first", 4) });
+    await flushed;
+    expect(put).toHaveBeenNthCalledWith(2, "note", "second", 4);
+    expect(loadDraft("note")).toBeNull();
+  });
+
+  it("flush sends without waiting for debounce", async () => {
+    const { saver, put } = setup();
+    saver.edit("local");
+    await saver.flush();
+    expect(put).toHaveBeenCalledExactlyOnceWith("note", "local", 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains a draft on 413 without automatic retries", async () => {
+    const { saver, put, onStatus } = setup();
+    put.mockRejectedValue(new ApiError(413, { error: "too_large" }));
+    saver.edit("local");
+    await saver.flush();
+    await vi.advanceTimersByTimeAsync(100000);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(loadDraft("note")?.body).toBe("local");
+    expect(onStatus).toHaveBeenLastCalledWith("Not saved — retrying");
+  });
+
+  it("keeps and retries the draft when creating a conflict copy fails", async () => {
+    const { saver, put, onConflict } = setup();
+    put.mockResolvedValueOnce({ ok: false, conflict: note() });
+    put.mockRejectedValueOnce(new ApiError(413, null));
+    saver.edit("local text");
+    await saver.flush();
+    expect(put).toHaveBeenNthCalledWith(2, "copy", "Title (conflict copy)\nlocal text", 0);
+    expect(loadDraft("note")?.body).toBe("local text");
+    expect(onConflict).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(put).toHaveBeenCalledTimes(3);
+  });
+
+  it("preserves newer edits during conflict handling", async () => {
+    const { saver, put, onConflict } = setup();
+    let resolve!: (value: Awaited<ReturnType<typeof api.put>>) => void;
+    put.mockResolvedValueOnce({ ok: false, conflict: note("server", 7) });
+    put.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    saver.edit("# Local\nkeep this");
+    const flushed = saver.flush();
+    await Promise.resolve();
+    saver.edit("newer text");
+    resolve({ ok: true, note: note() });
+    await flushed;
+    expect(put).toHaveBeenNthCalledWith(2, "copy", "Title (conflict copy)\nkeep this", 0);
+    expect(put).toHaveBeenNthCalledWith(3, "note", "newer text", 7);
+    expect(onConflict).toHaveBeenCalledOnce();
+  });
+
+  it("dispose cancels pending saves and retries", async () => {
+    const { saver, put } = setup();
+    saver.edit("local");
+    saver.dispose();
+    await vi.advanceTimersByTimeAsync(100000);
+    await saver.flush();
+    expect(put).not.toHaveBeenCalled();
+    expect(loadDraft("note")?.body).toBe("local");
+  });
+});
+
+describe("resumeDrafts", () => {
+  it("recovers a stored draft as a conflict copy preserving local text", async () => {
+    saveDraft({ id: "note", body: "unique local text", baseVersion: 1, at: 1 });
+    const { put, onConflict } = setup();
+    put.mockResolvedValueOnce({ ok: false, conflict: note() });
+    await resumeDrafts(put, () => "copy", onConflict);
+    expect(put).toHaveBeenNthCalledWith(1, "note", "unique local text", 1);
+    const body = put.mock.calls[1]?.[1];
+    expect(body?.split("\n")[0]?.endsWith(" (conflict copy)")).toBe(true);
+    expect(body).toContain("unique local text");
+    expect(put.mock.calls[1]?.[2]).toBe(0);
+    expect(loadDraft("note")).toBeNull();
+    expect(onConflict).toHaveBeenCalledWith({ id: "copy", title: "Title (conflict copy)" }, note());
+  });
+
+  it("keeps failed drafts and continues recovering other drafts", async () => {
+    saveDraft({ id: "note", body: "local", baseVersion: 1, at: 1 });
+    saveDraft({ id: "other", body: "other", baseVersion: 1, at: 1 });
+    const { put } = setup();
+    put.mockRejectedValueOnce(new Error("offline"));
+    await resumeDrafts(put, () => "copy");
+    expect(loadDraft("note")).not.toBeNull();
+    expect(loadDraft("other")).toBeNull();
+  });
+});

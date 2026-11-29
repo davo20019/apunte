@@ -1,0 +1,63 @@
+export interface Draft {
+  id: string;
+  body: string;
+  baseVersion: number;
+  at: number;
+}
+
+const prefix = "apunte:draft:";
+
+export function saveDraft(d: Draft): void {
+  try {
+    localStorage.setItem(prefix + d.id, JSON.stringify(d));
+  } catch {
+    // Saving can still proceed when browser storage is unavailable.
+  }
+}
+
+export function loadDraft(id: string): Draft | null {
+  try {
+    const raw = localStorage.getItem(prefix + id);
+    if (!raw) return null;
+    const d: unknown = JSON.parse(raw);
+    if (
+      typeof d !== "object" ||
+      d === null ||
+      !("id" in d && d.id === id) ||
+      !("body" in d && typeof d.body === "string") ||
+      !(
+        "baseVersion" in d &&
+        typeof d.baseVersion === "number" &&
+        Number.isFinite(d.baseVersion)
+      ) ||
+      !("at" in d && typeof d.at === "number" && Number.isFinite(d.at))
+    )
+      return null;
+    return d as Draft;
+  } catch {
+    return null;
+  }
+}
+
+export function clearDraft(id: string): void {
+  try {
+    localStorage.removeItem(prefix + id);
+  } catch {
+    // Storage is optional.
+  }
+}
+
+export function listDrafts(): Draft[] {
+  try {
+    const drafts: Draft[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      const draft = loadDraft(key.slice(prefix.length));
+      if (draft) drafts.push(draft);
+    }
+    return drafts;
+  } catch {
+    return [];
+  }
+}
