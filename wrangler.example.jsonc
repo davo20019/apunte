@@ -23,4 +23,15 @@
       "bucket_name": "apunte-files"
     }
   ]
+  // Hosted mode (paid accounts): uncomment the block below, then set the real
+  // values in .dev.vars / `wrangler secret put`. Never put secrets in this file.
+  // "triggers": { "crons": ["*/10 * * * *"] },
+  // "send_email": [{ "name": "MAIL" }],
+  // "vars": {
+  //   "HOSTED": "1",
+  //   "APP_URL": "https://app.example.com",
+  //   "PRICE_LABEL": "$12 a year",
+  //   "MAIL_FROM": "hello@example.com",
+  //   "STRIPE_PRICE_ID": "price_REPLACE_ME"
+  // }
 }

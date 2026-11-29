@@ -1,3 +1,9 @@
 # One-time setup code for registering the first passkey.
 # Copy to .dev.vars for local development.
 SETUP_CODE=replace-with-a-random-string
+
+# Hosted mode (paid accounts): uncomment and replace the placeholders in .dev.vars.
+# STRIPE_SECRET_KEY=sk_test_REPLACE_ME
+# STRIPE_WEBHOOK_SECRET=whsec_REPLACE_ME
+# Local development only: skip Stripe and email entirely (in-memory fakes).
+# HOSTED_FAKE=1
