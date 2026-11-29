@@ -1249,6 +1249,16 @@ dialog[open]::backdrop {
   text-decoration: none;
 }
 
+.settings-action-row[aria-busy="true"]:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+
+.settings-action-row + .settings-row {
+  border-top: 1px solid var(--border);
+  min-height: 0;
+}
+
 .settings-action-row.danger {
   color: var(--danger);
 }

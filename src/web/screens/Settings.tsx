@@ -52,6 +52,8 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
+  const [exportNote, setExportNote] = useState<string | null>(null);
 
   async function refresh() {
     const [pks, toks] = await Promise.all([api.listPasskeys(), api.listTokens()]);
@@ -146,6 +148,28 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
       onSignedOut();
     } catch {
       setError("Could not sign out. Check your connection and try again.");
+    }
+  }
+
+  async function handleExport() {
+    if (exporting) return;
+    setError(null);
+    setExportNote(null);
+    setExporting({ done: 0, total: 0 });
+    try {
+      const { downloadExport } = await import("../export/run.js");
+      const { skipped } = await downloadExport(setExporting);
+      if (skipped > 0) {
+        setExportNote(
+          skipped === 1
+            ? "1 file couldn't be downloaded."
+            : `${skipped} files couldn't be downloaded.`,
+        );
+      }
+    } catch {
+      setError("Could not download your notes. Check your connection and try again.");
+    } finally {
+      setExporting(null);
     }
   }
 
@@ -426,10 +450,27 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
             <button type="button" class="settings-action-row" onClick={() => navigate("/import")}>
               <span>Import notes</span>
             </button>
-            <a class="settings-action-row" href="/api/export" download="apunte-export.zip">
-              <span>Download all notes (.zip)</span>
+            <button
+              type="button"
+              class="settings-action-row"
+              disabled={exporting !== null}
+              aria-busy={exporting !== null}
+              onClick={() => void handleExport()}
+            >
+              <span>
+                {exporting === null
+                  ? "Download all notes (.zip)"
+                  : exporting.total > 0
+                    ? `Preparing… ${exporting.done} of ${exporting.total}`
+                    : "Preparing…"}
+              </span>
               <IconDownload />
-            </a>
+            </button>
+            {exportNote && (
+              <div class="settings-row">
+                <div class="settings-row-meta">{exportNote}</div>
+              </div>
+            )}
           </div>
         </section>
 

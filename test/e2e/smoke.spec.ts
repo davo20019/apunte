@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { expect, test } from "@playwright/test";
-import { zipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 
 async function notionFixtureZip(): Promise<Buffer> {
   const root = join(process.cwd(), "test/fixtures/notion-export");
@@ -105,6 +105,19 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
     timeout: 15_000,
   });
   await expect(page.getByText("Done. Imported 0 notes.")).toBeVisible();
+
+  // 8b. Download everything from Settings: notes and their attached files in one zip.
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download all notes (.zip)" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("apunte-export.zip");
+  const exported = unzipSync(new Uint8Array(await readFile(await download.path())));
+  const names = Object.keys(exported);
+  expect(names.some((n) => /^notes\/(.+\/)?welcome-[0-9a-f]{8}\.md$/.test(n))).toBe(true);
+  expect(names).toContain("files/notion/bc09c2590d2502c8/pic.png");
+  await expect(page.getByRole("button", { name: "Download all notes (.zip)" })).toBeEnabled();
 
   // 9. The home-screen shortcut opens a new, empty note.
   await page.goto("/new");
