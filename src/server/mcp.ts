@@ -35,6 +35,7 @@ const BAD_FOLDER = "invalid_path";
 const FOLDER_HELP =
   'A folder path like "Projects/Ideas" (segments split by "/"); empty or null means no folder.';
 const NOT_FOUND = "Note not found";
+const LOCKED = "Note is locked";
 
 function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
   const server = new McpServer(
@@ -71,13 +72,25 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
   server.registerTool(
     "get_note",
     {
-      description: "Get one note's full Markdown body and its current version.",
+      description:
+        "Get one note's full Markdown body and its current version. A locked note (locked: true) is encrypted: only its title is returned, and it cannot be changed.",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
     },
     async ({ id }) => {
       const note = await deps.notes.getNote(userId, id);
       if (!note) return fail(NOT_FOUND);
+      // Never the body (which is the title) nor the ciphertext of a locked note.
+      if (note.locked !== null) {
+        return ok({
+          id: note.id,
+          title: note.title,
+          folder: note.path,
+          version: note.version,
+          updatedAt: note.updatedAt,
+          locked: true,
+        });
+      }
       return ok({
         id: note.id,
         title: note.title,
@@ -85,6 +98,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
         folder: note.path,
         version: note.version,
         updatedAt: note.updatedAt,
+        locked: false,
       });
     },
   );
@@ -152,6 +166,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
         ...(path !== undefined ? { path } : {}),
       });
       if (res.ok) return saved(res.note);
+      if (res.reason === "locked") return fail(LOCKED);
       // The store reports a missing note as a synthetic version-0 conflict.
       if (res.conflict.deletedAt !== null || res.conflict.version === 0) return fail(NOT_FOUND);
       return fail(
@@ -175,6 +190,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
       let base = await deps.notes.getNote(userId, id);
       if (!base) return fail(NOT_FOUND);
       for (let attempt = 0; attempt < 2; attempt++) {
+        if (base.locked !== null) return fail(LOCKED);
         const body = `${base.body}\n\n${text}`;
         if (tooLarge(body)) return fail(TOO_LARGE);
         const res = await deps.notes.saveNote(userId, {
@@ -185,6 +201,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
           now: deps.now(),
         });
         if (res.ok) return saved(res.note);
+        if (res.reason === "locked") return fail(LOCKED);
         if (res.conflict.deletedAt !== null) return fail(NOT_FOUND);
         base = res.conflict;
       }

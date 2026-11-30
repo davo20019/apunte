@@ -95,6 +95,7 @@ export function recoverEmail(url: string): Email {
     button: { label: "Create a new passkey", url },
     after: [
       "This link works once and expires in 15 minutes. For your safety, every device signed in to your account will be signed out. Your notes are not touched.",
+      "This gets you back into your account. It does not unlock locked notes: those still need your lock password or recovery code.",
       "If you didn't ask for this, ignore this email. Nothing changes.",
     ],
   });

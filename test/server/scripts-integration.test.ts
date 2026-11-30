@@ -5,6 +5,7 @@ import { executeImportPlan, md5Hex } from "../../scripts/lib/import-common.js";
 import { planKeepImport } from "../../scripts/lib/keep.js";
 import type { NoteSummary } from "../../src/server/types.js";
 import { testApp } from "./helpers.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 const ORIGIN = "https://apunte.example";
 const encoder = new TextEncoder();
@@ -16,6 +17,7 @@ async function connectedClient() {
     return Promise.resolve(ctx.app.request(url, init));
   };
   const client = new ApiClient(ORIGIN, ctx.writeToken, fetchViaApp);
+  const readClient = new ApiClient(ORIGIN, ctx.readToken, fetchViaApp);
   const search = async (q: string): Promise<NoteSummary[]> => {
     const res = await ctx.app.request(`${ORIGIN}/api/notes?q=${encodeURIComponent(q)}`, {
       headers: { Authorization: `Bearer ${ctx.writeToken}` },
@@ -23,7 +25,7 @@ async function connectedClient() {
     expect(res.status).toBe(200);
     return ((await res.json()) as { notes: NoteSummary[] }).notes;
   };
-  return { client, search };
+  return { client, readClient, search, ctx };
 }
 
 function base64(bytes: Uint8Array): string {
@@ -110,7 +112,13 @@ describe("Evernote importer end to end against real server routes", () => {
     const id = plan.notes[0]?.id as string;
 
     const first = await executeImportPlan(plan, { sourceName: "evernote", client, log: () => {} });
-    expect(first).toEqual({ importedNotes: 1, importedFiles: 1, skipped: 0, failed: [] });
+    expect(first).toEqual({
+      importedNotes: 1,
+      importedFiles: 1,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
 
     const note = await client.getNote(id);
     expect(note.source).toBe("evernote");
@@ -209,7 +217,13 @@ describe("Google Keep importer end to end against real server routes", () => {
     const ideasId = ideas?.id as string;
 
     const first = await executeImportPlan(plan, { sourceName: "keep", client, log: () => {} });
-    expect(first).toEqual({ importedNotes: 2, importedFiles: 1, skipped: 0, failed: [] });
+    expect(first).toEqual({
+      importedNotes: 2,
+      importedFiles: 1,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
 
     const note = await client.getNote(groceriesId);
     expect(note.source).toBe("keep");
@@ -237,7 +251,13 @@ describe("Google Keep importer end to end against real server routes", () => {
     expect((await client.listFiles()).keys).toEqual([key]);
 
     const again = await executeImportPlan(plan, { sourceName: "keep", client, log: () => {} });
-    expect(again).toEqual({ importedNotes: 0, importedFiles: 1, skipped: 2, failed: [] });
+    expect(again).toEqual({
+      importedNotes: 0,
+      importedFiles: 1,
+      skipped: 2,
+      skippedLocked: 0,
+      failed: [],
+    });
 
     const forced = await executeImportPlan(plan, {
       sourceName: "keep",
@@ -249,5 +269,80 @@ describe("Google Keep importer end to end against real server routes", () => {
     expect(forced.failed).toEqual([]);
     expect((await client.getNote(groceriesId)).version).toBe(2);
     expect((await client.listNotes()).notes).toHaveLength(2);
+  });
+});
+
+describe("importers and locked notes", () => {
+  it("re-runs, --force included, skip a note that was locked since, and report it", async () => {
+    const { client, ctx } = await connectedClient();
+    const id = "44444444-4444-4444-8444-444444444444";
+    const plan = {
+      notes: [{ id, body: "# Wifi\npassword hunter2", path: null, sourceRef: "keep-1" }],
+      files: [],
+      skipped: [],
+    };
+    const log = () => {};
+    expect(await executeImportPlan(plan, { sourceName: "keep", client, log })).toMatchObject({
+      importedNotes: 1,
+      skippedLocked: 0,
+    });
+
+    // The person locks it in the app.
+    const kid = newKid();
+    await ctx.deps.notes.setupLock(ctx.userId, storeWraps(ctx.userId, kid, ctx.deps.now()));
+    const res = await ctx.deps.notes.saveNote(ctx.userId, {
+      id,
+      body: "Wifi",
+      title: "Wifi",
+      locked: envelope(kid),
+      baseVersion: 1,
+      actor: "owner",
+      now: ctx.deps.now(),
+    });
+    expect(res.ok).toBe(true);
+    const before = await ctx.deps.notes.getNote(ctx.userId, id);
+
+    for (const force of [false, true]) {
+      const lines: string[] = [];
+      const again = await executeImportPlan(plan, {
+        sourceName: "keep",
+        client,
+        force,
+        log: (m) => lines.push(m),
+      });
+      expect(again).toEqual({
+        importedNotes: 0,
+        importedFiles: 0,
+        skipped: 0,
+        skippedLocked: 1,
+        failed: [],
+      });
+      expect(lines).toContain(`Skipped locked note Wifi (${id})`);
+    }
+    expect(await ctx.deps.notes.getNote(ctx.userId, id)).toEqual(before);
+    expect(await client.putNote(id, { body: "# x", version: 0 }, true)).toBe("exists");
+    expect(await client.putNoteOutcome(id, { body: "# x", version: 0 }, true)).toBe("locked");
+    expect(await client.putNoteOutcome(id, { body: "# x", version: 0 })).toBe("locked");
+  });
+
+  it("a read token gets the locked note's envelope for the exporter", async () => {
+    const { readClient, ctx } = await connectedClient();
+    const kid = newKid();
+    await ctx.deps.notes.setupLock(ctx.userId, storeWraps(ctx.userId, kid, ctx.deps.now()));
+    const id = "55555555-5555-4555-8555-555555555555";
+    const env = envelope(kid);
+    await ctx.deps.notes.saveNote(ctx.userId, {
+      id,
+      body: "Keys",
+      title: "Keys",
+      locked: env,
+      baseVersion: 0,
+      actor: "owner",
+      now: ctx.deps.now(),
+    });
+    const listed = await readClient.listNotes();
+    expect(listed.notes.map((n) => [n.id, n.locked, n.snippet])).toEqual([[id, true, ""]]);
+    const note = await readClient.getNote(id);
+    expect(note).toMatchObject({ id, title: "Keys", body: "Keys", locked: env });
   });
 });

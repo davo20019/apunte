@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { normalizeFolder } from "../../shared/folder.js";
+import { validateEnvelopeJson } from "../../shared/lock.js";
+import { validateLockedTitle } from "../../shared/title.js";
 import { TRASH_MS } from "../../shared/trash.js";
 import { NOTE_LIMIT, requireWritable } from "../account.js";
 import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
@@ -92,25 +94,60 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     }
 
     const data = raw as Record<string, unknown>;
-    if (typeof data.body !== "string") {
-      return c.json({ error: "invalid_body" }, 400);
+    // Either a plain body or a locked envelope, never both.
+    if (data.locked !== undefined && data.body !== undefined) {
+      return c.json({ error: "invalid_input" }, 400);
+    }
+    if (data.locked !== undefined && data.unlock !== undefined) {
+      return c.json({ error: "invalid_input" }, 400);
+    }
+    const lockedSave = data.locked !== undefined;
+    if (lockedSave ? typeof data.locked !== "string" : typeof data.body !== "string") {
+      return c.json({ error: lockedSave ? "invalid_envelope" : "invalid_body" }, 400);
+    }
+    if (data.unlock !== undefined && data.unlock !== true) {
+      return c.json({ error: "invalid_input" }, 400);
     }
     if (typeof data.version !== "number" || !Number.isInteger(data.version) || data.version < 0) {
       return c.json({ error: "invalid_version" }, 400);
     }
-
-    const byteLength = new TextEncoder().encode(data.body).byteLength;
-    if (byteLength > MAX_NOTE_BYTES) {
-      return c.json({ error: "too_large" }, 413);
+    // Only the person, in the app, may lock or unlock a note.
+    if ((lockedSave || data.unlock === true) && principal.kind !== "session") {
+      return c.json({ error: "session_required" }, 403);
     }
 
-    const input: SaveNoteInput = {
-      id,
-      body: data.body,
-      baseVersion: data.version,
-      actor: principal.kind === "session" ? "owner" : principal.tokenId,
-      now: deps.now(),
-    };
+    const actor = principal.kind === "session" ? "owner" : principal.tokenId;
+    let input: SaveNoteInput;
+    if (lockedSave) {
+      const envelope = data.locked as string;
+      const title = validateLockedTitle(data.title);
+      if (title === null) return c.json({ error: "invalid_title" }, 400);
+      const wraps = await deps.notes.listLockWraps(principal.userId);
+      const activeKid = wraps[0]?.kid;
+      if (activeKid === undefined) return c.json({ error: "lock_not_setup" }, 409);
+      if (!validateEnvelopeJson(envelope, activeKid)) {
+        // A well-formed envelope under an old key is stale, not malformed.
+        if (validateEnvelopeJson(envelope)) return c.json({ error: "stale_kid" }, 409);
+        return c.json({ error: "invalid_envelope" }, 400);
+      }
+      input = {
+        id,
+        body: title,
+        title,
+        locked: envelope,
+        baseVersion: data.version,
+        actor,
+        now: deps.now(),
+      };
+    } else {
+      const body = data.body as string;
+      const byteLength = new TextEncoder().encode(body).byteLength;
+      if (byteLength > MAX_NOTE_BYTES) {
+        return c.json({ error: "too_large" }, 413);
+      }
+      input = { id, body, baseVersion: data.version, actor, now: deps.now() };
+      if (data.unlock === true) input.unlock = true;
+    }
 
     // Import metadata: write tokens (the import scripts) and sessions (the in-app importer).
     if (principal.kind === "session" || principal.scope === "write") {
@@ -147,6 +184,7 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     }
     const result = await deps.notes.saveNote(principal.userId, input);
     if (!result.ok) {
+      if (result.reason === "locked") return c.json({ error: "locked" }, 409);
       return c.json({ error: "conflict", note: result.conflict }, 409);
     }
     return c.json(result.note);

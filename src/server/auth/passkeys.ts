@@ -361,6 +361,8 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
         userVerification: "required",
       },
       excludeCredentials: passkeys.map(({ id }) => ({ id })),
+      // Ask for PRF so new passkeys can unlock locked notes; see the lock key wraps.
+      extensions: { prf: {} },
     });
     return c.json({ challengeId: await storeChallenge(options.challenge), options });
   });

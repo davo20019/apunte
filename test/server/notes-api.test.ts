@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Note, NoteSummary } from "../../src/server/types.js";
 import { testApp } from "./helpers.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 const ORIGIN = "https://apunte.example";
 const ID1 = "11111111-1111-4111-8111-111111111111";
@@ -248,5 +249,40 @@ describe("notes API", () => {
     });
     expect(badIdRes.status).toBe(400);
     expect(await badIdRes.json()).toEqual({ error: "invalid_id" });
+  });
+
+  it("marks summaries and notes locked or not, and keeps locking to sessions", async () => {
+    const { app, deps, userId, cookie, writeToken } = await testApp();
+    const session = { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" };
+    const put = (id: string, body: unknown, headers: Record<string, string> = session) =>
+      app.request(`${ORIGIN}/api/notes/${id}`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify(body),
+      });
+    expect((await put(ID1, { body: "# Plain", version: 0 })).status).toBe(200);
+    const kid = newKid();
+    await deps.notes.setupLock(userId, storeWraps(userId, kid, deps.now()));
+    const env = envelope(kid);
+    expect((await put(ID2, { title: "Locked", locked: env, version: 0 })).status).toBe(200);
+
+    const list = await app.request(`${ORIGIN}/api/notes`, { headers: { Cookie: cookie } });
+    const { notes } = (await list.json()) as { notes: NoteSummary[] };
+    expect(Object.fromEntries(notes.map((n) => [n.id, [n.locked, n.snippet]]))).toEqual({
+      [ID1]: [false, ""],
+      [ID2]: [true, ""],
+    });
+    const plain = (await (
+      await app.request(`${ORIGIN}/api/notes/${ID1}`, { headers: { Cookie: cookie } })
+    ).json()) as Note;
+    expect(plain.locked).toBeNull();
+
+    const bearer = { Authorization: `Bearer ${writeToken}`, "Content-Type": "application/json" };
+    const tokenLock = await put(ID3, { title: "x", locked: env, version: 0 }, bearer);
+    expect(tokenLock.status).toBe(403);
+    expect(await tokenLock.json()).toEqual({ error: "session_required" });
+    const tokenWrite = await put(ID2, { body: "# Agent", version: 1 }, bearer);
+    expect(tokenWrite.status).toBe(409);
+    expect(await tokenWrite.json()).toEqual({ error: "locked" });
   });
 });

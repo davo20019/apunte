@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../../src/server/types.js";
 import { testApp } from "./helpers.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 const URL_MCP = "https://apunte.example/mcp";
 
@@ -140,6 +141,7 @@ describe("MCP endpoint", () => {
       title: "Groceries",
       body: "Groceries\n\nmilk",
       version: 1,
+      locked: false,
     });
 
     const stored = await deps.notes.getNote(userId, created.id);
@@ -299,5 +301,70 @@ describe("MCP endpoint", () => {
     const badSearch = await call(app, readToken, "search_notes", { query: "", folder: ".." });
     expect(badSearch.result?.isError).toBe(true);
     expect(await deps.notes.countNotes(userId)).toBe(2);
+  });
+});
+
+describe("MCP and locked notes", () => {
+  async function lockedApp() {
+    const t = await testApp();
+    const kid = newKid();
+    await t.deps.notes.setupLock(t.userId, storeWraps(t.userId, kid, t.deps.now()));
+    const id = "00000000-0000-4000-8000-0000000000b7";
+    const env = envelope(kid);
+    const res = await t.deps.notes.saveNote(t.userId, {
+      id,
+      body: "Bank login",
+      title: "Bank login",
+      locked: env,
+      baseVersion: 0,
+      actor: "owner",
+      path: "Money",
+      now: t.deps.now(),
+    });
+    expect(res.ok).toBe(true);
+    return { ...t, id, env };
+  }
+
+  it("get_note returns the title and no body or ciphertext", async () => {
+    const { app, id, env, readToken } = await lockedApp();
+    const res = await call(app, readToken, "get_note", { id });
+    const text = res.result?.content[0]?.text ?? "";
+    expect(text).not.toContain(JSON.parse(env).ct);
+    const got = parse<Record<string, unknown>>(res);
+    expect(got).toEqual({
+      id,
+      title: "Bank login",
+      folder: "Money",
+      version: 1,
+      updatedAt: expect.any(Number),
+      locked: true,
+    });
+  });
+
+  it("search_notes marks it locked with no snippet", async () => {
+    const { app, id, readToken } = await lockedApp();
+    for (const query of ["", "Bank"]) {
+      const found = parse<{ notes: { id: string; locked: boolean; snippet: string }[] }>(
+        await call(app, readToken, "search_notes", { query }),
+      );
+      expect(found.notes.map((n) => [n.id, n.locked, n.snippet])).toEqual([[id, true, ""]]);
+    }
+  });
+
+  it("update_note and append_to_note refuse a locked note and change nothing", async () => {
+    const { app, deps, userId, id, writeToken } = await lockedApp();
+    const before = await deps.notes.getNote(userId, id);
+    for (const version of [1, 2]) {
+      const res = await call(app, writeToken, "update_note", { id, body: "# Agent", version });
+      expect(res.result?.isError).toBe(true);
+      expect(res.result?.content[0]?.text).toBe("Note is locked");
+    }
+    const appended = await call(app, writeToken, "append_to_note", { id, text: "more" });
+    expect(appended.result?.isError).toBe(true);
+    expect(appended.result?.content[0]?.text).toBe("Note is locked");
+    expect(await deps.notes.getNote(userId, id)).toEqual(before);
+    // Agents can still create new, plain notes.
+    const created = await call(app, writeToken, "create_note", { body: "# New" });
+    expect(created.result?.isError).toBeFalsy();
   });
 });

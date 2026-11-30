@@ -1,7 +1,13 @@
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { exportFileName } from "../../src/shared/export.js";
+import {
+  type ExportedLockedNote,
+  type ExportedLockWraps,
+  LOCKED_NOTES_README_TEXT,
+} from "../../src/shared/lock.js";
 import { testApp } from "./helpers.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 const ORIGIN = "https://apunte.example";
 
@@ -124,5 +130,112 @@ describe("text export", () => {
         .map((bytes) => strFromU8(bytes))
         .sort(),
     ).toEqual(["# Twin\nbody 0", "# Twin\nbody 1"]);
+  });
+
+  it("writes locked notes as .locked.json with a readme; wraps only for the session", async () => {
+    const { app, deps, userId, cookie, readToken } = await testApp();
+    await deps.notes.addPasskey({
+      id: "cred-1",
+      userId,
+      publicKey: new Uint8Array([1]),
+      counter: 0,
+      name: "key",
+      createdAt: 1000,
+    });
+    const kid = newKid();
+    const wraps = storeWraps(userId, kid, 1000, ["cred-1"]);
+    await deps.notes.setupLock(userId, wraps);
+    const lockedId = "eeee0001-0000-4000-8000-000000000001";
+    const env = envelope(kid);
+    await deps.notes.saveNote(userId, {
+      id: lockedId,
+      body: "Bank login",
+      title: "Bank login",
+      locked: env,
+      baseVersion: 0,
+      actor: "owner",
+      path: "Money",
+      now: 1000,
+    });
+    // A deleted locked note stays out, like any deleted note.
+    const gone = "eeee0002-0000-4000-8000-000000000002";
+    await deps.notes.saveNote(userId, {
+      id: gone,
+      body: "Old",
+      title: "Old",
+      locked: envelope(kid),
+      baseVersion: 0,
+      actor: "owner",
+      now: 1000,
+    });
+    await deps.notes.deleteNote(userId, gone, 1001);
+    await deps.notes.saveNote(userId, {
+      id: "eeee0003-0000-4000-8000-000000000003",
+      body: "# Plain\nbody",
+      baseVersion: 0,
+      actor: "owner",
+      now: 1002,
+    });
+
+    const zip = async (headers: Record<string, string>) => {
+      const res = await app.request(`${ORIGIN}/api/export`, { headers });
+      expect(res.status).toBe(200);
+      return unzipSync(new Uint8Array(await res.arrayBuffer()));
+    };
+    const text = (bytes: Uint8Array | undefined) => strFromU8(bytes ?? new Uint8Array());
+
+    const session = await zip({ Cookie: cookie });
+    expect(Object.keys(session).sort()).toEqual([
+      "LOCKED-NOTES.txt",
+      "lock-wraps.json",
+      "money/bank-login-eeee0001.locked.json",
+      "plain-eeee0003.md",
+    ]);
+    const locked = JSON.parse(text(session["money/bank-login-eeee0001.locked.json"]));
+    expect(locked).toEqual({
+      v: 1,
+      id: lockedId,
+      userId,
+      title: "Bank login",
+      path: "Money",
+      createdAt: 1000,
+      updatedAt: 1000,
+      envelope: JSON.parse(env),
+    } satisfies ExportedLockedNote);
+    expect(text(session["LOCKED-NOTES.txt"])).toBe(LOCKED_NOTES_README_TEXT);
+    const exported = JSON.parse(text(session["lock-wraps.json"])) as ExportedLockWraps;
+    expect(exported).toMatchObject({ v: 1, userId, kid });
+    // Password and recovery only: passkey wraps are useless away from this site.
+    expect(exported.wraps.map((w) => w.kind).sort()).toEqual(["password", "recovery"]);
+    for (const w of exported.wraps) {
+      expect(w).not.toHaveProperty("userId");
+      expect(wraps.find((x) => x.id === w.id)).toMatchObject({ salt: w.salt, wrapped: w.wrapped });
+    }
+
+    // Tokens never get the wraps, which a password could be cracked from offline.
+    const token = await zip({ Authorization: `Bearer ${readToken}` });
+    expect(Object.keys(token).sort()).toEqual([
+      "LOCKED-NOTES.txt",
+      "money/bank-login-eeee0001.locked.json",
+      "plain-eeee0003.md",
+    ]);
+    expect(text(token["money/bank-login-eeee0001.locked.json"])).toBe(
+      text(session["money/bank-login-eeee0001.locked.json"]),
+    );
+  });
+
+  it("leaves the lock files out when there is no locked note", async () => {
+    const { app, deps, userId, cookie } = await testApp();
+    await deps.notes.setupLock(userId, storeWraps(userId, newKid(), 1000));
+    await deps.notes.saveNote(userId, {
+      id: "ffff0001-0000-4000-8000-000000000001",
+      body: "# Plain",
+      baseVersion: 0,
+      actor: "owner",
+      now: 1000,
+    });
+    const res = await app.request(`${ORIGIN}/api/export`, { headers: { Cookie: cookie } });
+    const entries = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    expect(Object.keys(entries)).toEqual(["plain-ffff0001.md"]);
   });
 });

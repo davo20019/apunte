@@ -13,6 +13,7 @@ import { allow } from "../../src/server/hosted/rate-limit.js";
 import { D1NoteStore } from "../../src/server/store/d1-note-store.js";
 import { freshDb, testApp } from "./helpers.js";
 import { hostedTestApp } from "./hosted-helpers.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 const MIN = 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -361,6 +362,17 @@ describe("D1AccountStore deleteUser", () => {
         createdAt: T0,
       });
       await notes.createSession(`sess-${id}`, id, T0 + DAY);
+      const kid = newKid();
+      expect(await notes.setupLock(id, storeWraps(id, kid, T0, [`pk-${id}`]))).toBe(true);
+      await notes.saveNote(id, {
+        id: `00000000-0000-4000-8000-0000000000${id === "gone" ? "11" : "12"}`,
+        body: "Locked",
+        title: "Locked",
+        locked: envelope(kid),
+        baseVersion: 0,
+        actor: "owner",
+        now: T0,
+      });
       await accounts.putLink(`link-${id}`, {
         userId: id,
         kind: "finish",
@@ -373,10 +385,12 @@ describe("D1AccountStore deleteUser", () => {
 
     await accounts.deleteUser("gone", T0 + 5);
 
-    for (const table of ["notes", "tokens", "passkeys", "sessions", "links"]) {
-      const { results } = await db.prepare(`SELECT user_id FROM ${table}`).all();
+    for (const table of ["notes", "tokens", "passkeys", "sessions", "links", "lock_wraps"]) {
+      const { results } = await db.prepare(`SELECT DISTINCT user_id FROM ${table}`).all();
       expect(results, table).toEqual([{ user_id: "kept" }]);
     }
+    expect(await notes.listLockWraps("kept")).toHaveLength(3);
+    expect(await notes.countLockedNotes("kept")).toBe(1);
     expect(await notes.getUser("gone")).toBeNull();
     expect(await notes.getUser("kept")).not.toBeNull();
     expect(await accounts.findUserByEmail("gone@test.dev")).toBeNull();

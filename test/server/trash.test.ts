@@ -9,6 +9,7 @@ import worker from "../../src/server/worker.js";
 import { TRASH_MS } from "../../src/shared/trash.js";
 import { addUser, testApp } from "./helpers.js";
 import { hostedTestApp } from "./hosted-helpers.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 const ORIGIN = "https://apunte.example";
 const DAY = 24 * 60 * 60 * 1000;
@@ -431,5 +432,49 @@ describe("Recently deleted: delete all", () => {
     expect(await res.json()).toEqual({ deleted: total });
     expect(await ftsHits("gone")).toBe(0);
     expect(await t.deps.notes.getNote(t.userId, id(1))).not.toBeNull();
+  });
+});
+
+describe("Recently deleted: locked notes", () => {
+  it("lists them without a snippet, reads, restores and erases them with the envelope intact", async () => {
+    const t = await world();
+    const kid = newKid();
+    await t.deps.notes.setupLock(t.userId, storeWraps(t.userId, kid, t.clock.now));
+    const env = envelope(kid);
+    for (const n of [1, 2]) {
+      await t.deps.notes.saveNote(t.userId, {
+        id: id(n),
+        body: `Locked ${n}`,
+        title: `Locked ${n}`,
+        locked: env,
+        baseVersion: 0,
+        actor: "owner",
+        now: t.clock.now,
+      });
+      // Deleting needs no unlock.
+      const del = await t.app.request(`${ORIGIN}/api/notes/${id(n)}`, {
+        method: "DELETE",
+        headers: t.session,
+      });
+      expect(del.status).toBe(204);
+    }
+    const listed = await listTrash(t);
+    expect(listed.notes.map((n) => [n.locked, n.snippet])).toEqual([
+      [true, ""],
+      [true, ""],
+    ]);
+    const read = await t.app.request(`${ORIGIN}/api/trash/${id(1)}`, { headers: t.session });
+    expect(((await read.json()) as Note).locked).toBe(env);
+
+    const res = await restore(t, t.session, id(1));
+    expect(res.status).toBe(200);
+    expect((await res.json()) as Note).toMatchObject({ locked: env, version: 2, body: "Locked 1" });
+
+    const erase = await t.app.request(`${ORIGIN}/api/trash`, {
+      method: "DELETE",
+      headers: t.session,
+    });
+    expect(await erase.json()).toEqual({ deleted: 1 });
+    expect(await t.deps.notes.countLockedNotes(t.userId)).toBe(1);
   });
 });

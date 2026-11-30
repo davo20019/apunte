@@ -584,7 +584,13 @@ describe("runEvernoteImport", () => {
     const log = (msg: string) => lines.push(msg);
 
     const first = await runEvernoteImport({ source, client, log });
-    expect(first).toEqual({ importedNotes: 3, importedFiles: 1, skipped: 0, failed: [] });
+    expect(first).toEqual({
+      importedNotes: 3,
+      importedFiles: 1,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(api.files.size).toBe(1);
     const [[key, file]] = [...api.files] as [[string, { data: Uint8Array; contentType: string }]];
     expect(file.contentType).toBe("image/png");
@@ -607,7 +613,13 @@ describe("runEvernoteImport", () => {
 
     const before = JSON.stringify([...api.notes]);
     const second = await runEvernoteImport({ source, client, log });
-    expect(second).toEqual({ importedNotes: 0, importedFiles: 1, skipped: 3, failed: [] });
+    expect(second).toEqual({
+      importedNotes: 0,
+      importedFiles: 1,
+      skipped: 3,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(JSON.stringify([...api.notes])).toBe(before);
     expect(lines.at(-1)).toBe("Imported 0 notes, 1 files. Skipped 3 (already there). Failed 0.");
   });
@@ -632,7 +644,13 @@ describe("runEvernoteImport", () => {
       log: (msg) => lines.push(msg),
     });
     expect(api.calls).toEqual([]);
-    expect(result).toEqual({ importedNotes: 0, importedFiles: 0, skipped: 0, failed: [] });
+    expect(result).toEqual({
+      importedNotes: 0,
+      importedFiles: 0,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(lines).toContain("Dry run: would import 3 notes, 1 files.");
     expect(lines.some((l) => l.startsWith("Would import note Work/Photo ("))).toBe(true);
   });

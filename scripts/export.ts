@@ -2,8 +2,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Note } from "../src/server/types.js";
-import { exportPaths, rewriteLinks } from "../src/shared/export.js";
+import { exportPaths, formatExportedLockedNote, rewriteLinks } from "../src/shared/export.js";
 import { isValidFileKey } from "../src/shared/file-key.js";
+import { LOCKED_NOTES_README_NAME, LOCKED_NOTES_README_TEXT } from "../src/shared/lock.js";
 import { ApiClient } from "./lib/client.js";
 
 export interface ExportOptions {
@@ -35,14 +36,25 @@ export async function runExport(opts: ExportOptions): Promise<{ notes: number; f
   // Map every note id to its relative export path under notes/
   const noteFiles = exportPaths(notes);
 
-  // Write notes with rewritten relative links
+  // Write notes with rewritten relative links. Locked notes go out as their encrypted
+  // envelope; a token export never includes the lock wraps (see LOCKED-NOTES.txt).
+  let locked = 0;
   for (const note of notes) {
     const relPath = noteFiles.get(note.id);
     if (!relPath) continue;
     const fullPath = join(opts.outDir, relPath);
     await mkdir(dirname(fullPath), { recursive: true });
+    if (note.locked) {
+      locked++;
+      await writeFile(fullPath, formatExportedLockedNote(note), "utf8");
+      continue;
+    }
     const body = rewriteLinks(note.body, relPath, noteFiles);
     await writeFile(fullPath, body, "utf8");
+  }
+  if (locked > 0) {
+    await mkdir(opts.outDir, { recursive: true });
+    await writeFile(join(opts.outDir, LOCKED_NOTES_README_NAME), LOCKED_NOTES_README_TEXT, "utf8");
   }
 
   // Collect all file keys via cursor pagination

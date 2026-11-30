@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { D1NoteStore } from "../../src/server/store/d1-note-store.js";
 import { freshDb } from "./helpers.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 describe("schema", () => {
   it("creates every table", async () => {
@@ -20,6 +22,7 @@ describe("schema", () => {
       "billing_events",
       "deleted_accounts",
       "rate_limits",
+      "lock_wraps",
     ]) {
       expect(names).toContain(t);
     }
@@ -98,5 +101,86 @@ describe("schema", () => {
       .prepare("SELECT plan, status, bytes_used, paid_until FROM users WHERE id = 'u1'")
       .first();
     expect(row).toEqual({ plan: "owner", status: "active", bytes_used: 0, paid_until: null });
+  });
+
+  it("adds a nullable locked column to notes", async () => {
+    const db = await freshDb();
+    const { results } = await db.prepare("PRAGMA table_info(notes)").all<{
+      name: string;
+      notnull: number;
+    }>();
+    expect(results.find((c) => c.name === "locked")).toMatchObject({ notnull: 0 });
+  });
+
+  it("allows one password and one recovery wrap per user, one wrap per passkey", async () => {
+    const db = await freshDb();
+    const insert = (id: string, user: string, kind: string, cred: string | null = null) =>
+      db
+        .prepare(
+          `INSERT INTO lock_wraps (id, user_id, kid, kind, credential_id, salt, params, wrapped, created_at)
+           VALUES (?, ?, 'kid-1234', ?, ?, 'salt', NULL, '{}', 1000)`,
+        )
+        .bind(id, user, kind, cred)
+        .run();
+    await insert("w1", "u1", "password");
+    await insert("w2", "u1", "recovery");
+    await expect(insert("w3", "u1", "password")).rejects.toThrow(/UNIQUE/);
+    await expect(insert("w4", "u1", "recovery")).rejects.toThrow(/UNIQUE/);
+    await insert("w5", "u2", "password");
+    await insert("w6", "u1", "passkey", "c1");
+    await insert("w7", "u1", "passkey", "c2");
+    await expect(insert("w8", "u1", "passkey", "c1")).rejects.toThrow(/UNIQUE/);
+    await insert("w9", "u2", "passkey", "c1");
+    await expect(insert("w1", "u3", "password")).rejects.toThrow(/UNIQUE|PRIMARY/);
+    const { results } = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'lock_wraps'")
+      .all<{ name: string }>();
+    expect(results.map((r) => r.name).sort()).toEqual(
+      expect.arrayContaining([
+        "idx_lock_wraps_user",
+        "idx_lock_wraps_user_cred",
+        "idx_lock_wraps_user_singleton",
+      ]),
+    );
+  });
+
+  it("drops a note's plaintext from the search index once it is locked", async () => {
+    const db = await freshDb();
+    const store = new D1NoteStore(db);
+    const userId = await store.ensureOwner(1000);
+    const kid = newKid();
+    await store.setupLock(userId, storeWraps(userId, kid, 1000));
+    const id = "00000000-0000-4000-8000-0000000000e1";
+    await store.saveNote(userId, {
+      id,
+      body: "# Keys\nzanzibar hunter2",
+      baseVersion: 0,
+      actor: "owner",
+      now: 1000,
+    });
+    const match = (q: string) =>
+      db.prepare("SELECT rowid, title, body FROM notes_fts WHERE notes_fts MATCH ?").bind(q).all();
+    expect((await match("zanzibar")).results).toHaveLength(1);
+    const env = envelope(kid);
+    const res = await store.saveNote(userId, {
+      id,
+      body: "Keys",
+      title: "Keys",
+      locked: env,
+      baseVersion: 1,
+      actor: "owner",
+      now: 2000,
+    });
+    expect(res.ok).toBe(true);
+    expect((await match("zanzibar")).results).toHaveLength(0);
+    expect((await match("hunter2")).results).toHaveLength(0);
+    expect((await match("Keys")).results).toEqual([
+      expect.objectContaining({ title: "Keys", body: "Keys" }),
+    ]);
+    // The ciphertext never reaches the index.
+    const all = await db.prepare("SELECT title, body FROM notes_fts").all();
+    expect(JSON.stringify(all.results)).not.toContain(JSON.parse(env).ct);
+    const row = await db.prepare("SELECT body, locked FROM notes WHERE id = ?").bind(id).first();
+    expect(row).toEqual({ body: "Keys", locked: env });
   });
 });

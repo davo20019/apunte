@@ -230,7 +230,9 @@ interface Call {
   force?: boolean;
 }
 
-function fakeClient(opts: { failFile?: string; failNote?: string; existing?: string } = {}) {
+function fakeClient(
+  opts: { failFile?: string; failNote?: string; existing?: string; locked?: string } = {},
+) {
   const calls: Call[] = [];
   let active = 0;
   let maxActive = 0;
@@ -246,10 +248,11 @@ function fakeClient(opts: { failFile?: string; failNote?: string; existing?: str
       await track();
       if (key === opts.failFile) throw new Error("disk full");
     },
-    async putNote(id: string, input: PutNoteInput, force?: boolean) {
+    async putNoteOutcome(id: string, input: PutNoteInput, force?: boolean) {
       calls.push({ kind: "note", key: id, input, force });
       await track();
       if (id === opts.failNote) throw new Error("boom");
+      if (id === opts.locked) return "locked";
       return id === opts.existing ? "exists" : "created";
     },
   } as unknown as ApiClient;
@@ -284,7 +287,13 @@ describe("executeImportPlan", () => {
       force: true,
       log: (m) => log.push(m),
     });
-    expect(result).toEqual({ importedNotes: 3, importedFiles: 2, skipped: 0, failed: [] });
+    expect(result).toEqual({
+      importedNotes: 3,
+      importedFiles: 2,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(calls.map((c) => c.kind)).toEqual(["file", "file", "note", "note", "note"]);
     const notes = calls.filter((c) => c.kind === "note");
     expect(notes[0]?.input).toEqual({
@@ -320,6 +329,28 @@ describe("executeImportPlan", () => {
     expect(log.slice(-2)).toEqual(result.failed);
   });
 
+  it("skips locked notes, even with force, and reports them", async () => {
+    const { client } = fakeClient({ locked: "id-1" });
+    const log: string[] = [];
+    const result = await executeImportPlan(samplePlan(3, 0), {
+      sourceName: "keep",
+      client,
+      force: true,
+      log: (m) => log.push(m),
+    });
+    expect(result).toEqual({
+      importedNotes: 2,
+      importedFiles: 0,
+      skipped: 0,
+      skippedLocked: 1,
+      failed: [],
+    });
+    expect(log).toContain("Skipped locked note Note 1 (id-1)");
+    expect(log.at(-1)).toBe(
+      "Imported 2 notes, 0 files. Skipped 0 (already there), 1 locked. Failed 0.",
+    );
+  });
+
   it("sends at most 10 at a time", async () => {
     const { client, calls, maxActive } = fakeClient();
     await executeImportPlan(samplePlan(25, 0), { sourceName: "x", client, log: () => {} });
@@ -337,7 +368,13 @@ describe("executeImportPlan", () => {
       log: (m) => log.push(m),
     });
     expect(calls).toEqual([]);
-    expect(result).toEqual({ importedNotes: 0, importedFiles: 0, skipped: 0, failed: [] });
+    expect(result).toEqual({
+      importedNotes: 0,
+      importedFiles: 0,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(log).toEqual([
       "Not imported: x.bin (not referenced)",
       "Would upload file keep/abc/f0.png",
