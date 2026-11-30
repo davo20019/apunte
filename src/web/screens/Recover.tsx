@@ -35,6 +35,12 @@ export function Recover({ kind = "recover" }: RecoverProps) {
   const ask = kind === "signin" ? "Email me a sign-in link" : "Lost your passkey?";
   return (
     <AuthCard sub={sent ? "If that email has an account, we sent a link." : ask}>
+      {!sent && kind === "recover" && (
+        <p class="auth-note">
+          Email recovery gets you back into your account, not into locked notes — you still need
+          your lock password or recovery code for those.
+        </p>
+      )}
       {!sent && (
         <form onSubmit={handleSubmit}>
           <div class="field">

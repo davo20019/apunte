@@ -208,7 +208,7 @@ The one piece shared by both modes is `src/server/account.ts`: it works out whet
 
 ### Privacy
 
-Notes are encrypted in transit and at rest by the host, but not end-to-end. The server can read them; that is what makes search and agent access work. If you want nobody else to be able to read your notes, host Apunte yourself — that is what the open-source version is for.
+Normal notes are encrypted in transit and at rest by the host, not end-to-end — the server can read them so search and agent access work. Individual notes can be **locked** to end-to-end encrypt their bodies on the device with a per-account AES-256-GCM lock key wrapped by the user's lock password, recovery code, and PRF-capable passkeys (titles stay visible; attachments remain unencrypted). If you want nobody else to be able to read any of your notes, host Apunte yourself — that is what the open-source version is for.
 
 Plain-language terms and a privacy page for a hosted install are drafted in `legal/`. They are drafts and have not been reviewed by a lawyer.
 
@@ -249,5 +249,5 @@ test/                server, web, script and end-to-end tests
 
 - Offline writing and sync. The data model allows for it; the app does not do it yet.
 - Rich-text editing, tags, sharing, teams.
-- End-to-end encryption.
+- Whole-account end-to-end encryption (individual notes can be locked).
 - A native mobile app.
