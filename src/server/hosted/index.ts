@@ -3,6 +3,7 @@ import type { Verifier } from "../auth/passkeys.js";
 import type { Deps, Principal } from "../types.js";
 import { accountRoutes } from "./account-routes.js";
 import { billingRoutes } from "./billing-routes.js";
+import { inviteRoutes } from "./invites.js";
 import { recoveryRoutes } from "./recovery.js";
 import { signinRoutes } from "./signin.js";
 import { signupRoutes } from "./signup.js";
@@ -19,5 +20,6 @@ export function hostedRoutes(
   app.route("/", recoveryRoutes(deps));
   app.route("/", signinRoutes(deps));
   app.route("/", accountRoutes(deps, verifier));
+  app.route("/", inviteRoutes(deps));
   return app;
 }

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { normalizeFolder } from "../../shared/folder.js";
 import { TRASH_MS } from "../../shared/trash.js";
-import { NOTE_LIMIT, requireWritable } from "../account.js";
+import { isMetered, NOTE_LIMIT, requireWritable } from "../account.js";
 import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
 import type { Deps, Principal, SaveNoteInput } from "../types.js";
 
@@ -139,7 +139,7 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       input.force = true;
     }
 
-    if (deps.hosted && (await deps.notes.getUser(principal.userId))?.plan === "paid") {
+    if (deps.hosted && isMetered((await deps.notes.getUser(principal.userId))?.plan)) {
       const existing = await deps.notes.getNote(principal.userId, id);
       if (!existing && (await deps.notes.countNotes(principal.userId)) >= NOTE_LIMIT) {
         return c.json({ error: "note_limit" }, 403);
@@ -168,7 +168,7 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       return c.json({ error: "not_found" }, 404);
     }
     // Deleted notes do not count toward the limit, so bringing one back must fit under it.
-    if (deps.hosted && (await deps.notes.getUser(principal.userId))?.plan === "paid") {
+    if (deps.hosted && isMetered((await deps.notes.getUser(principal.userId))?.plan)) {
       if ((await deps.notes.countNotes(principal.userId)) >= NOTE_LIMIT) {
         return c.json({ error: "note_limit" }, 403);
       }

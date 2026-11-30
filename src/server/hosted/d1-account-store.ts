@@ -70,6 +70,35 @@ export class D1AccountStore implements AccountStore {
     return this.user("SELECT * FROM users WHERE id = ?", u.id);
   }
 
+  async createInvitedUser(u: { id: string; email: string; now: number }): Promise<User | null> {
+    const res = await this.db
+      .prepare(
+        `INSERT OR IGNORE INTO users (id, created_at, email, plan, status)
+         VALUES (?, ?, ?, 'invited', 'active')`,
+      )
+      .bind(u.id, u.now, normalizeEmail(u.email))
+      .run();
+    if (res.meta.changes !== 1) return null;
+    return this.user("SELECT * FROM users WHERE id = ?", u.id);
+  }
+
+  async listInvited(): Promise<User[]> {
+    const { results } = await this.db
+      .prepare("SELECT * FROM users WHERE plan = 'invited' ORDER BY created_at DESC LIMIT 200")
+      .all<UserRow>();
+    return results.map(rowToUser);
+  }
+
+  async endInvite(userId: string, now: number): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE users SET plan = 'paid', status = 'lapsed', paid_until = ?, lapsed_at = ?
+         WHERE id = ? AND plan = 'invited'`,
+      )
+      .bind(now, now, userId)
+      .run();
+  }
+
   async findUserByEmail(email: string): Promise<User | null> {
     return this.user("SELECT * FROM users WHERE email = ?", normalizeEmail(email));
   }

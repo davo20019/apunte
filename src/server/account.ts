@@ -8,8 +8,14 @@ export const TOKEN_LIMIT = 10;
 export const PASSKEY_LIMIT = 10;
 export type AccountState = "active" | "grace" | "lapsed";
 
+// Paid and invited accounts have limits; the owner has none.
+export function isMetered(plan: User["plan"] | undefined): boolean {
+  return plan === "paid" || plan === "invited";
+}
+
 export function accountState(user: User, now: number): AccountState {
-  if (user.plan === "owner") return "active";
+  // The owner and people the owner invited never lapse.
+  if (user.plan === "owner" || user.plan === "invited") return "active";
   if (user.status === "lapsed" || user.paidUntil === null) return "lapsed";
   if (now <= user.paidUntil) return "active";
   return now <= user.paidUntil + GRACE_MS ? "grace" : "lapsed";

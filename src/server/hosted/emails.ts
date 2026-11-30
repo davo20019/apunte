@@ -85,6 +85,19 @@ export function finishEmail(url: string): Email {
   });
 }
 
+export function inviteEmail(url: string): Email {
+  return render({
+    subject: "You're invited to Apunte",
+    heading: "You're invited to Apunte",
+    intro: [
+      "Someone made you a free Apunte account. Apunte is a simple notes app: write, find and keep your notes on every device.",
+      "Sign in with a passkey: your fingerprint, face or screen lock. No password to remember.",
+    ],
+    button: { label: "Create your passkey", url },
+    after: ["This link works once and expires in 7 days."],
+  });
+}
+
 export function recoverEmail(url: string): Email {
   return render({
     subject: "Get back into Apunte",
@@ -114,24 +127,32 @@ export function signinEmail(url: string): Email {
 }
 
 // renewsOn reads like "November 29, 2027"; null for an account without a renewal date.
+// free: an invited account, which has no plan to renew.
 export function welcomeEmail(a: {
   appUrl: string;
   priceLabel: string;
   renewsOn: string | null;
+  free?: boolean;
 }): Email {
   return render({
     subject: "Welcome to Apunte",
     heading: "Welcome to Apunte",
     intro: [
-      "Your account is ready. Thanks for supporting a small, independent notes app.",
-      a.renewsOn
-        ? `Your plan (${a.priceLabel}) renews on ${a.renewsOn}. You'll get a reminder before then.`
-        : `Your plan is ${a.priceLabel}.`,
+      ...(a.free
+        ? ["Your account is ready, and it's free."]
+        : [
+            "Your account is ready. Thanks for supporting a small, independent notes app.",
+            a.renewsOn
+              ? `Your plan (${a.priceLabel}) renews on ${a.renewsOn}. You'll get a reminder before then.`
+              : `Your plan is ${a.priceLabel}.`,
+          ]),
     ],
     button: { label: "Open Apunte", url: a.appUrl },
     after: [
       "On another device: sign in with the passkey you just made. Chrome signed in to the same Google account already has it; anywhere else, choose to use a phone and scan the QR code. Then add a passkey for that device in Settings.",
-      "To change your card, see invoices or cancel, go to Settings, then Manage billing.",
+      ...(a.free
+        ? []
+        : ["To change your card, see invoices or cancel, go to Settings, then Manage billing."]),
       'Lost your passkeys? Use "Lost your passkey?" on the sign-in screen.',
     ],
   });

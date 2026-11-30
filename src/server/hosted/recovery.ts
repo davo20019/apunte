@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { hasForeignOrigin, readBody } from "../auth/passkeys.js";
 import type { Deps, Principal, User } from "../types.js";
-import { finishEmail, recoverEmail } from "./emails.js";
+import { finishEmail, inviteEmail, recoverEmail } from "./emails.js";
 import { hashSecret, newSecret, normalizeEmail } from "./links.js";
 import { allow } from "./rate-limit.js";
 import { hostedOf } from "./signup.js";
@@ -32,6 +32,14 @@ export async function sendFinish(deps: Deps, user: User): Promise<void> {
   if (!user.email) throw new Error("user has no email");
   const url = await linkUrl(deps, user.id, "finish", FINISH_TTL_MS);
   await hostedOf(deps).mailer.send({ to: user.email, ...finishEmail(url) });
+}
+
+// The owner invited this person: one link to make their first passkey. Throws if the mail
+// did not go out.
+export async function sendInvite(deps: Deps, user: User): Promise<void> {
+  if (!user.email) throw new Error("user has no email");
+  const url = await linkUrl(deps, user.id, "finish", FINISH_TTL_MS);
+  await hostedOf(deps).mailer.send({ to: user.email, ...inviteEmail(url) });
 }
 
 export function recoveryRoutes(deps: Deps): Hono<{ Variables: { principal: Principal } }> {

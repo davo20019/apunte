@@ -14,7 +14,7 @@ export class ApiError extends Error {
 
 export interface MeAccount {
   email: string | null;
-  plan: "owner" | "paid";
+  plan: "owner" | "paid" | "invited";
   state: "active" | "grace" | "lapsed";
   paidUntil: number | null;
   bytesUsed: number;
@@ -197,4 +197,20 @@ export const api = {
   portal: () => json<{ url: string }>("/api/hosted/portal", "POST"),
   deleteAccount: (input: { challengeId: string; response: unknown }) =>
     empty("/api/hosted/delete-account", "POST", input),
+  listInvites: () => json<{ invites: Invite[] }>("/api/hosted/invites"),
+  invite: (email: string) => json<Invite>("/api/hosted/invites", "POST", { email }),
+  endInvite: (id: string) =>
+    json<{ removed: true } | { ended: true }>(
+      `/api/hosted/invites/${encodeURIComponent(id)}`,
+      "DELETE",
+    ),
 };
+
+/** A free account the owner gave away. */
+export interface Invite {
+  id: string;
+  email: string | null;
+  createdAt: number;
+  /** Made their passkey. */
+  joined: boolean;
+}

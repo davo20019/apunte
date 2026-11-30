@@ -1733,3 +1733,15 @@ dialog[open]::backdrop {
   font: inherit;
   cursor: pointer;
 }
+
+/* Free accounts in Settings (owner only). */
+.btn.danger-text {
+  color: var(--danger, #d93025);
+  flex: none;
+}
+
+.settings-note {
+  margin: 8px 4px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
