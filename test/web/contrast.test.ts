@@ -41,6 +41,17 @@ describe("contrast", () => {
       }
     });
 
+    it(`blue action text is readable on every surface, including grey cards (${theme})`, () => {
+      // Settings rows ("Add passkey", "Advanced") are --accent on --surface, and on
+      // --surface-hover under the pointer. The audit measured #0071e3 on #f2f2f5 at 4.20:1.
+      for (const surface of SURFACES) {
+        expect(contrast(token("accent", theme), token(surface, theme))).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrast(token("accent", theme), token("accent-text", theme))).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    });
+
     it(`white on the solid danger button is readable (${theme})`, () => {
       expect(contrast("#ffffff", token("danger-solid", theme))).toBeGreaterThanOrEqual(4.5);
     });

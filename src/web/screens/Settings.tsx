@@ -5,7 +5,7 @@ import { ApiError, api, errorCode, errorText, type Invite, type MeAccount } from
 import { useBusyGuard } from "../busy.js";
 import { clearCache } from "../cache.js";
 import { clearAllDrafts } from "../drafts.js";
-import { IconBack, IconDownload, IconPlus } from "../icons.js";
+import { IconBack, IconChevron, IconDownload, IconPlus } from "../icons.js";
 import { install, installWay } from "../install.js";
 import {
   clearLockSession,
@@ -22,6 +22,8 @@ type LockDialogsModule = typeof import("./LockDialogs.js");
 type LockModal = null | "setup" | "unlock" | "password" | "recovery" | "passkey" | "reset";
 
 interface SettingsProps {
+  /** The Advanced page: agent tokens and how agents reach the notes. */
+  advanced?: boolean;
   /** The hosted account; absent when self-hosting, which hides everything hosted. */
   account?: MeAccount;
   onSignedOut: () => void;
@@ -50,7 +52,7 @@ function formatDate(ts: number | null): string {
   });
 }
 
-export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
+export function Settings({ advanced, account, onSignedOut, onLockReset }: SettingsProps) {
   const paid = account?.plan === "paid";
   const lapsed = account?.state === "lapsed";
   const invited = account?.plan === "invited";
@@ -96,6 +98,14 @@ export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
   useEffect(() => {
     void refresh().catch(() => setError("Could not load settings."));
   }, []);
+
+  // A new token is shown once: leaving the page that shows it hides it.
+  useEffect(() => {
+    if (advanced === undefined) return;
+    setNewTokenPlain(null);
+    setAddingToken(false);
+    setError(null);
+  }, [advanced]);
 
   async function handleAddPasskey(e: Event) {
     e.preventDefault();
@@ -265,12 +275,12 @@ export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
         <button
           type="button"
           class="icon-btn"
-          aria-label="Back to notes"
-          onClick={() => navigate("/")}
+          aria-label={advanced ? "Back to settings" : "Back to notes"}
+          onClick={() => navigate(advanced ? "/settings" : "/")}
         >
           <IconBack />
         </button>
-        <span class="topbar-title">Settings</span>
+        <span class="topbar-title">{advanced ? "Advanced" : "Settings"}</span>
       </header>
 
       <div class="settings-screen">
@@ -280,399 +290,430 @@ export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
           </p>
         )}
 
-        <section class="settings-group" aria-labelledby="sec-passkeys">
-          <h2 id="sec-passkeys" class="settings-group-label">
-            Passkeys
-          </h2>
-          <div class="settings-card">
-            {passkeys.map((pk) => (
-              <div class="settings-row" key={pk.id}>
-                <div>
-                  <div class="settings-row-title">{pk.name}</div>
-                  <div class="settings-row-meta">Added {formatDate(pk.createdAt)}</div>
-                </div>
-                <button
-                  type="button"
-                  class="btn text-danger"
-                  disabled={passkeys.length <= 1}
-                  onClick={() => void handleRemovePasskey(pk.id)}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-            {addingPasskey ? (
-              <form class="settings-form" onSubmit={handleAddPasskey}>
-                <input
-                  class="input"
-                  type="text"
-                  placeholder="Passkey name"
-                  aria-label="New passkey name"
-                  value={passkeyName}
-                  onInput={(e) => setPasskeyName(e.currentTarget.value)}
-                  required
-                />
-                <div class="settings-form-actions">
-                  <button
-                    type="button"
-                    class="btn ghost"
-                    onClick={() => {
-                      setAddingPasskey(false);
-                      setPasskeyName("");
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button type="submit" class="btn primary" disabled={busy}>
-                    {busy ? "Adding…" : "Add passkey"}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <button
-                type="button"
-                class="settings-action-row"
-                onClick={() => setAddingPasskey(true)}
-              >
-                <span>Add passkey</span>
-                <IconPlus size={18} />
-              </button>
-            )}
-          </div>
-        </section>
-
-        <section class="settings-group" aria-labelledby="sec-locked">
-          <h2 id="sec-locked" class="settings-group-label">
-            Locked notes
-          </h2>
-          <div class="settings-card">
-            {lockNotice && (
-              <div class="settings-row">
-                <div class="settings-row-meta" role="status">
-                  {lockNotice}
-                </div>
-              </div>
-            )}
-            {lockMeta.value?.kid ? (
-              <>
-                <div class="settings-row">
-                  <div>
-                    <div class="settings-row-title">
-                      {lockUnlocked.value ? "Unlocked" : "Locked"}
+        {!advanced && (
+          <>
+            <section class="settings-group" aria-labelledby="sec-passkeys">
+              <h2 id="sec-passkeys" class="settings-group-label">
+                Passkeys
+              </h2>
+              <div class="settings-card">
+                {passkeys.map((pk) => (
+                  <div class="settings-row" key={pk.id}>
+                    <div>
+                      <div class="settings-row-title">{pk.name}</div>
+                      <div class="settings-row-meta">Added {formatDate(pk.createdAt)}</div>
                     </div>
-                    <div class="settings-row-meta">
-                      {lockMeta.value.lockedCount === 0
-                        ? "No locked notes yet"
-                        : lockMeta.value.lockedCount === 1
-                          ? "1 locked note"
-                          : `${lockMeta.value.lockedCount} locked notes`}
-                    </div>
+                    <button
+                      type="button"
+                      class="btn text-danger"
+                      disabled={passkeys.length <= 1}
+                      onClick={() => void handleRemovePasskey(pk.id)}
+                    >
+                      Remove
+                    </button>
                   </div>
-                  {lockUnlocked.value ? (
-                    <button
-                      type="button"
-                      class="btn"
-                      onClick={() => void lockNow({ broadcast: true })}
-                    >
-                      Lock now
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      class="btn primary"
-                      onClick={() => openLockModal("unlock")}
-                    >
-                      Unlock
-                    </button>
-                  )}
-                </div>
-                {lockMeta.value.wraps
-                  .filter((w) => w.kind === "passkey")
-                  .map((w) => {
-                    const matched = passkeys.find((pk) => pk.id === w.credentialId);
-                    return (
-                      <div class="settings-row" key={w.id}>
-                        <div>
-                          <div class="settings-row-title">
-                            {matched ? matched.name : "Passkey"} · unlock
-                          </div>
-                          <div class="settings-row-meta">Added {formatDate(w.createdAt)}</div>
-                        </div>
-                        <button
-                          type="button"
-                          class="btn text-danger"
-                          onClick={() => void handleRemoveLockWrap(w.id)}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    );
-                  })}
-                {passkeys.length > 0 && (
+                ))}
+                {addingPasskey ? (
+                  <form class="settings-form" onSubmit={handleAddPasskey}>
+                    <input
+                      class="input"
+                      type="text"
+                      placeholder="Passkey name"
+                      aria-label="New passkey name"
+                      value={passkeyName}
+                      onInput={(e) => setPasskeyName(e.currentTarget.value)}
+                      required
+                    />
+                    <div class="settings-form-actions">
+                      <button
+                        type="button"
+                        class="btn ghost"
+                        onClick={() => {
+                          setAddingPasskey(false);
+                          setPasskeyName("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button type="submit" class="btn primary" disabled={busy}>
+                        {busy ? "Adding…" : "Add passkey"}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
                   <button
                     type="button"
                     class="settings-action-row"
-                    onClick={() => openLockModal("passkey")}
+                    onClick={() => setAddingPasskey(true)}
                   >
-                    <span>Add passkey unlock</span>
+                    <span>Add passkey</span>
                     <IconPlus size={18} />
                   </button>
                 )}
-                {!lapsed && (
+              </div>
+            </section>
+
+            <section class="settings-group" aria-labelledby="sec-locked">
+              <h2 id="sec-locked" class="settings-group-label">
+                Locked notes
+              </h2>
+              <div class="settings-card">
+                {lockNotice && (
+                  <div class="settings-row">
+                    <div class="settings-row-meta" role="status">
+                      {lockNotice}
+                    </div>
+                  </div>
+                )}
+                {lockMeta.value?.kid ? (
                   <>
+                    <div class="settings-row">
+                      <div>
+                        <div class="settings-row-title">
+                          {lockUnlocked.value ? "Unlocked" : "Locked"}
+                        </div>
+                        <div class="settings-row-meta">
+                          {lockMeta.value.lockedCount === 0
+                            ? "No locked notes yet"
+                            : lockMeta.value.lockedCount === 1
+                              ? "1 locked note"
+                              : `${lockMeta.value.lockedCount} locked notes`}
+                        </div>
+                      </div>
+                      {lockUnlocked.value ? (
+                        <button
+                          type="button"
+                          class="btn"
+                          onClick={() => void lockNow({ broadcast: true })}
+                        >
+                          Lock now
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          class="btn primary"
+                          onClick={() => openLockModal("unlock")}
+                        >
+                          Unlock
+                        </button>
+                      )}
+                    </div>
+                    {lockMeta.value.wraps
+                      .filter((w) => w.kind === "passkey")
+                      .map((w) => {
+                        const matched = passkeys.find((pk) => pk.id === w.credentialId);
+                        return (
+                          <div class="settings-row" key={w.id}>
+                            <div>
+                              <div class="settings-row-title">
+                                {matched ? matched.name : "Passkey"} · unlock
+                              </div>
+                              <div class="settings-row-meta">Added {formatDate(w.createdAt)}</div>
+                            </div>
+                            <button
+                              type="button"
+                              class="btn text-danger"
+                              onClick={() => void handleRemoveLockWrap(w.id)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        );
+                      })}
+                    {passkeys.length > 0 && (
+                      <button
+                        type="button"
+                        class="settings-action-row"
+                        onClick={() => openLockModal("passkey")}
+                      >
+                        <span>Add passkey unlock</span>
+                        <IconPlus size={18} />
+                      </button>
+                    )}
+                    {!lapsed && (
+                      <>
+                        <button
+                          type="button"
+                          class="settings-action-row"
+                          onClick={() => openLockModal("password")}
+                        >
+                          <span>Change lock password</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="settings-action-row"
+                          onClick={() => openLockModal("recovery")}
+                        >
+                          <span>Regenerate recovery code</span>
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
-                      class="settings-action-row"
-                      onClick={() => openLockModal("password")}
+                      class="settings-action-row danger"
+                      onClick={() => openLockModal("reset")}
                     >
-                      <span>Change lock password</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="settings-action-row"
-                      onClick={() => openLockModal("recovery")}
-                    >
-                      <span>Regenerate recovery code</span>
+                      <span>Reset locked notes</span>
                     </button>
                   </>
-                )}
-                <button
-                  type="button"
-                  class="settings-action-row danger"
-                  onClick={() => openLockModal("reset")}
-                >
-                  <span>Reset locked notes</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                class="settings-action-row"
-                disabled={lapsed}
-                onClick={() => openLockModal("setup")}
-              >
-                <span>Set up locked notes</span>
-              </button>
-            )}
-          </div>
-        </section>
-
-        <section class="settings-group" aria-labelledby="sec-tokens">
-          <h2 id="sec-tokens" class="settings-group-label">
-            Agent tokens
-          </h2>
-          <div class="settings-card">
-            {tokens.map((tok) => (
-              <div class="settings-row" key={tok.id}>
-                <div>
-                  <div class="settings-row-title">
-                    {tok.name}{" "}
-                    <span class="settings-row-meta">
-                      · {tok.scope === "write" ? "read & write" : "read-only"}
-                      {tok.revokedAt ? " · revoked" : ""}
-                    </span>
-                  </div>
-                  <div class="settings-row-meta">Last used {formatDate(tok.lastUsedAt)}</div>
-                </div>
-                {!tok.revokedAt && (
+                ) : (
                   <button
                     type="button"
-                    class="btn text-danger"
-                    onClick={() => void handleRevokeToken(tok.id)}
+                    class="settings-action-row"
+                    disabled={lapsed}
+                    onClick={() => openLockModal("setup")}
                   >
-                    Revoke
+                    <span>Set up locked notes</span>
                   </button>
                 )}
               </div>
-            ))}
-            {newTokenPlain && (
-              <div class="token-reveal" role="status">
-                <div>Copy this token now — it won’t be shown again.</div>
-                <code class="token-code">{newTokenPlain}</code>
-                <button type="button" class="btn primary" onClick={() => void handleCopy()}>
-                  {copied ? "Copied" : "Copy token"}
-                </button>
-              </div>
-            )}
-            {addingToken ? (
-              <form class="settings-form" onSubmit={handleCreateToken}>
-                <input
-                  class="input"
-                  type="text"
-                  placeholder="Token name"
-                  aria-label="Token name"
-                  value={tokenName}
-                  onInput={(e) => setTokenName(e.currentTarget.value)}
-                  required
-                />
-                <fieldset class="segmented" aria-label="Token scope">
-                  <button
-                    type="button"
-                    class="segmented-btn"
-                    aria-pressed={tokenScope === "read"}
-                    onClick={() => setTokenScope("read")}
-                  >
-                    Read-only
-                  </button>
-                  <button
-                    type="button"
-                    class="segmented-btn"
-                    aria-pressed={tokenScope === "write"}
-                    onClick={() => setTokenScope("write")}
-                  >
-                    Read &amp; write
-                  </button>
-                </fieldset>
-                <div class="settings-form-actions">
-                  <button
-                    type="button"
-                    class="btn ghost"
-                    onClick={() => {
-                      setAddingToken(false);
-                      setTokenName("");
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button type="submit" class="btn primary" disabled={busy}>
-                    {busy ? "Creating…" : "Create token"}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <button
-                type="button"
-                class="settings-action-row"
-                onClick={() => setAddingToken(true)}
-              >
-                <span>Create agent token</span>
-                <IconPlus size={18} />
-              </button>
-            )}
-          </div>
-        </section>
-
-        {account && account.state !== "active" && (
-          <RenewBanner
-            text={
-              account.state === "grace" && account.paidUntil
-                ? `Your plan ended on ${formatDate(account.paidUntil)}. Renew to keep writing.`
-                : undefined
-            }
-          />
+            </section>
+          </>
         )}
 
-        {account && (
-          <section class="settings-group" aria-labelledby="sec-hosted">
-            <h2 id="sec-hosted" class="settings-group-label">
-              Account
+        {advanced && (
+          <section class="settings-group" aria-labelledby="sec-tokens">
+            <h2 id="sec-tokens" class="settings-group-label">
+              Agent tokens
             </h2>
             <div class="settings-card">
-              {account.email && (
-                <div class="settings-row">
-                  <div class="settings-row-title settings-row-email">{account.email}</div>
-                </div>
-              )}
-              <div class="settings-row">
-                <div class="settings-row-title">Storage</div>
-                <div class="settings-row-meta">
-                  {formatBytes(account.bytesUsed)}
-                  {paid || invited ? " of 1 GB" : ""}
-                </div>
-              </div>
-              {invited && (
-                <div class="settings-row">
-                  <div class="settings-row-title">Plan</div>
-                  <div class="settings-row-meta">Free, by invitation</div>
-                </div>
-              )}
-              {(paid || invited) && (
-                <>
-                  {paid && (
+              {tokens.map((tok) => (
+                <div class="settings-row" key={tok.id}>
+                  <div>
+                    <div class="settings-row-title">
+                      {tok.name}{" "}
+                      <span class="settings-row-meta">
+                        · {tok.scope === "write" ? "read & write" : "read-only"}
+                        {tok.revokedAt ? " · revoked" : ""}
+                      </span>
+                    </div>
+                    <div class="settings-row-meta">Last used {formatDate(tok.lastUsedAt)}</div>
+                  </div>
+                  {!tok.revokedAt && (
                     <button
                       type="button"
-                      class="settings-action-row"
-                      onClick={() => void handleBilling()}
+                      class="btn text-danger"
+                      onClick={() => void handleRevokeToken(tok.id)}
                     >
-                      <span>Manage billing</span>
+                      Revoke
                     </button>
                   )}
-                  <button
-                    type="button"
-                    class="settings-action-row danger"
-                    disabled={busy}
-                    onClick={() => deleteDialogRef.current?.showModal()}
-                  >
-                    <span>Delete account</span>
+                </div>
+              ))}
+              {newTokenPlain && (
+                <div class="token-reveal" role="status">
+                  <div>Copy this token now — it won’t be shown again.</div>
+                  <code class="token-code">{newTokenPlain}</code>
+                  <button type="button" class="btn primary" onClick={() => void handleCopy()}>
+                    {copied ? "Copied" : "Copy token"}
                   </button>
-                </>
+                </div>
+              )}
+              {addingToken ? (
+                <form class="settings-form" onSubmit={handleCreateToken}>
+                  <input
+                    class="input"
+                    type="text"
+                    placeholder="Token name"
+                    aria-label="Token name"
+                    value={tokenName}
+                    onInput={(e) => setTokenName(e.currentTarget.value)}
+                    required
+                  />
+                  <fieldset class="segmented" aria-label="Token scope">
+                    <button
+                      type="button"
+                      class="segmented-btn"
+                      aria-pressed={tokenScope === "read"}
+                      onClick={() => setTokenScope("read")}
+                    >
+                      Read-only
+                    </button>
+                    <button
+                      type="button"
+                      class="segmented-btn"
+                      aria-pressed={tokenScope === "write"}
+                      onClick={() => setTokenScope("write")}
+                    >
+                      Read &amp; write
+                    </button>
+                  </fieldset>
+                  <div class="settings-form-actions">
+                    <button
+                      type="button"
+                      class="btn ghost"
+                      onClick={() => {
+                        setAddingToken(false);
+                        setTokenName("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" class="btn primary" disabled={busy}>
+                      {busy ? "Creating…" : "Create token"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  class="settings-action-row"
+                  onClick={() => setAddingToken(true)}
+                >
+                  <span>Create agent token</span>
+                  <IconPlus size={18} />
+                </button>
               )}
             </div>
+            <p class="settings-note">
+              An agent uses a token with the API at {location.origin}/api or the MCP server at{" "}
+              {location.origin}/mcp.
+            </p>
           </section>
         )}
 
-        {account?.plan === "owner" && <InvitesSection />}
-
-        <InstallSection />
-
-        <section class="settings-group" aria-labelledby="sec-data">
-          <h2 id="sec-data" class="settings-group-label">
-            Your notes
-          </h2>
-          <div class="settings-card">
-            <button type="button" class="settings-action-row" onClick={() => navigate("/import")}>
-              <span>Import notes</span>
-            </button>
-            <button
-              type="button"
-              class="settings-action-row"
-              disabled={exporting !== null}
-              aria-busy={exporting !== null}
-              onClick={() => void handleExport()}
-            >
-              <span>
-                {exporting === null
-                  ? "Download all notes (.zip)"
-                  : exporting.total > 0
-                    ? `Preparing… ${exporting.done} of ${exporting.total}`
-                    : "Preparing…"}
-              </span>
-              <IconDownload />
-            </button>
-            {lockUnlocked.value && (lockMeta.value?.lockedCount ?? 0) > 0 && (
-              <label class="settings-row lock-export-opt">
-                <input
-                  type="checkbox"
-                  checked={includeLockedPlaintext}
-                  onChange={(e) => setIncludeLockedPlaintext(e.currentTarget.checked)}
-                />
-                <span>Include locked notes as plain text</span>
-              </label>
+        {!advanced && (
+          <>
+            {account && account.state !== "active" && (
+              <RenewBanner
+                text={
+                  account.state === "grace" && account.paidUntil
+                    ? `Your plan ended on ${formatDate(account.paidUntil)}. Renew to keep writing.`
+                    : undefined
+                }
+              />
             )}
-            {exportNote && (
-              <div class="settings-row">
-                <div class="settings-row-meta">{exportNote}</div>
+
+            {account && (
+              <section class="settings-group" aria-labelledby="sec-hosted">
+                <h2 id="sec-hosted" class="settings-group-label">
+                  Account
+                </h2>
+                <div class="settings-card">
+                  {account.email && (
+                    <div class="settings-row">
+                      <div class="settings-row-title settings-row-email">{account.email}</div>
+                    </div>
+                  )}
+                  <div class="settings-row">
+                    <div class="settings-row-title">Storage</div>
+                    <div class="settings-row-meta">
+                      {formatBytes(account.bytesUsed)}
+                      {paid || invited ? " of 1 GB" : ""}
+                    </div>
+                  </div>
+                  {invited && (
+                    <div class="settings-row">
+                      <div class="settings-row-title">Plan</div>
+                      <div class="settings-row-meta">Free, by invitation</div>
+                    </div>
+                  )}
+                  {(paid || invited) && (
+                    <>
+                      {paid && (
+                        <button
+                          type="button"
+                          class="settings-action-row"
+                          onClick={() => void handleBilling()}
+                        >
+                          <span>Manage billing</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        class="settings-action-row danger"
+                        disabled={busy}
+                        onClick={() => deleteDialogRef.current?.showModal()}
+                      >
+                        <span>Delete account</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {account?.plan === "owner" && <InvitesSection />}
+
+            <InstallSection />
+
+            <section class="settings-group" aria-labelledby="sec-data">
+              <h2 id="sec-data" class="settings-group-label">
+                Your notes
+              </h2>
+              <div class="settings-card">
+                <button
+                  type="button"
+                  class="settings-action-row"
+                  onClick={() => navigate("/import")}
+                >
+                  <span>Import notes</span>
+                </button>
+                <button
+                  type="button"
+                  class="settings-action-row"
+                  disabled={exporting !== null}
+                  aria-busy={exporting !== null}
+                  onClick={() => void handleExport()}
+                >
+                  <span>
+                    {exporting === null
+                      ? "Download all notes (.zip)"
+                      : exporting.total > 0
+                        ? `Preparing… ${exporting.done} of ${exporting.total}`
+                        : "Preparing…"}
+                  </span>
+                  <IconDownload />
+                </button>
+                {lockUnlocked.value && (lockMeta.value?.lockedCount ?? 0) > 0 && (
+                  <label class="settings-row lock-export-opt">
+                    <input
+                      type="checkbox"
+                      checked={includeLockedPlaintext}
+                      onChange={(e) => setIncludeLockedPlaintext(e.currentTarget.checked)}
+                    />
+                    <span>Include locked notes as plain text</span>
+                  </label>
+                )}
+                {exportNote && (
+                  <div class="settings-row">
+                    <div class="settings-row-meta">{exportNote}</div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </section>
+            </section>
 
-        <section class="settings-group" aria-labelledby={account ? undefined : "sec-account"}>
-          {!account && (
-            <h2 id="sec-account" class="settings-group-label">
-              Account
-            </h2>
-          )}
-          <div class="settings-card">
-            <button
-              type="button"
-              class="settings-action-row danger"
-              onClick={() => void handleSignOut()}
-            >
-              <span>Sign out</span>
-            </button>
-          </div>
-        </section>
+            <section class="settings-group">
+              <div class="settings-card">
+                <button
+                  type="button"
+                  class="settings-action-row"
+                  onClick={() => navigate("/settings/advanced")}
+                >
+                  <span>Advanced</span>
+                  <IconChevron size={18} class="settings-chevron" />
+                </button>
+              </div>
+            </section>
+
+            <section class="settings-group" aria-labelledby={account ? undefined : "sec-account"}>
+              {!account && (
+                <h2 id="sec-account" class="settings-group-label">
+                  Account
+                </h2>
+              )}
+              <div class="settings-card">
+                <button
+                  type="button"
+                  class="settings-action-row danger"
+                  onClick={() => void handleSignOut()}
+                >
+                  <span>Sign out</span>
+                </button>
+              </div>
+            </section>
+          </>
+        )}
       </div>
 
       {(paid || invited) && (

@@ -8,7 +8,8 @@ export type Route =
   | { screen: "editor"; id: string }
   | { screen: "new" }
   | { screen: "share"; title: string; text: string; url: string }
-  | { screen: "settings" }
+  /** Settings, or its Advanced page (agent tokens). */
+  | { screen: "settings"; advanced?: true }
   | { screen: "import" }
   | { screen: "login" }
   | { screen: "setup"; code: string | null }
@@ -34,6 +35,7 @@ export function parseRoute(urlOrPath: string): Route {
     return { screen: "share", title: get("title"), text: get("text"), url: get("url") };
   }
   if (path === "/settings") return { screen: "settings" };
+  if (path === "/settings/advanced") return { screen: "settings", advanced: true };
   if (path === "/import") return { screen: "import" };
   if (path === "/login") return { screen: "login" };
   if (path === "/setup") return { screen: "setup", code: url.searchParams.get("code") };

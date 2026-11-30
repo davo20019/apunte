@@ -12,6 +12,7 @@ describe("router", () => {
     expect(parseRoute(`/trash/${UUID}`)).toEqual({ screen: "trash", id: UUID });
     expect(parseRoute("/trash/nope")).toEqual({ screen: "list", folder: null });
     expect(parseRoute("/settings")).toEqual({ screen: "settings" });
+    expect(parseRoute("/settings/advanced")).toEqual({ screen: "settings", advanced: true });
     expect(parseRoute("/import")).toEqual({ screen: "import" });
     expect(parseRoute("/new")).toEqual({ screen: "new" });
     expect(parseRoute("/share?title=T&text=Hello%20there&url=https%3A%2F%2Fx.test")).toEqual({
