@@ -153,7 +153,6 @@ export function Editor({
   const anchorRef = useRef<{ line: number; y: number } | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const dirtyDialogRef = useRef<HTMLDialogElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLElement>(null);
@@ -582,6 +581,14 @@ export function Editor({
     if (!isTap(press, e.clientX, e.clientY, performance.now(), el.scrollTop)) return;
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && el.contains(selection.anchorNode)) return;
+    // A tap on a checklist item's text ticks it, the same as a tap on its box.
+    const box = target
+      .closest(".task-row")
+      ?.querySelector<HTMLInputElement>(".task-box input:not(:disabled)");
+    if (box) {
+      box.click();
+      return;
+    }
     const pos = tapCaret(el, target, bodyRef.current, e.clientX, e.clientY);
     // Keep the tapped line where the finger was.
     enterEditing(pos, e.clientY - el.getBoundingClientRect().top - 12);
@@ -944,24 +951,14 @@ export function Editor({
     }
   }
 
-  function openDeleteConfirm() {
+  // Deleting moves the note to Recently deleted; the app offers Undo, so nothing asks first.
+  async function handleDelete() {
     closeMenu();
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-    }
-  }
-
-  async function handleDialogClose() {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const choice = dialog.returnValue;
-    dialog.returnValue = "";
-    if (choice !== "delete" || deleting) return;
+    if (deletingRef.current) return;
     deletingRef.current = true;
     setDeleting(true);
+    const saver = saverRef.current;
     try {
-      const saver = saverRef.current;
       saverRef.current = null;
       saver?.dispose();
       await saver?.waitIdle();
@@ -976,6 +973,18 @@ export function Editor({
       onDeleted(id);
       void refreshLockState();
       navigate(listHref(listFolder.value));
+    } catch (err) {
+      setLimit(errorText(err, "Could not delete note."));
+      // The note stays open, and saving picks up where it stopped.
+      if (saver && !saverRef.current && (!noteLockedRef.current || decryptedRef.current)) {
+        const next = buildSaver(
+          id,
+          saver.getBaseVersion(),
+          saver.getPendingPath(),
+          noteLockedRef.current,
+        );
+        if (saver.isDirty()) next.edit(bodyRef.current);
+      }
     } finally {
       deletingRef.current = false;
       setDeleting(false);
@@ -1141,7 +1150,8 @@ export function Editor({
                   type="button"
                   role="menuitem"
                   class="menu-item danger"
-                  onClick={openDeleteConfirm}
+                  disabled={deleting}
+                  onClick={() => void handleDelete()}
                 >
                   <IconTrash />
                   <span>Delete</span>
@@ -1328,21 +1338,6 @@ export function Editor({
           onCancel={() => setLockModal(null)}
         />
       )}
-
-      <dialog ref={dialogRef} aria-labelledby="delete-dialog-title" onClose={handleDialogClose}>
-        <h1 id="delete-dialog-title" class="dialog-title">
-          Delete “{noteTitle}”?
-        </h1>
-        <p class="dialog-body">This removes the note from your list.</p>
-        <form method="dialog" class="dialog-actions">
-          <button type="submit" value="cancel" class="btn" autofocus>
-            Cancel
-          </button>
-          <button type="submit" value="delete" class="btn danger-solid">
-            Delete
-          </button>
-        </form>
-      </dialog>
 
       <dialog
         ref={dirtyDialogRef}

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, NoteSummary } from "../server/types.js";
 import { bodyPreview } from "../shared/plain.js";
-import { api, type MeAccount, type MeResponse } from "./api.js";
-import { getCachedList, setCachedList } from "./cache.js";
+import { api, errorText, type MeAccount, type MeResponse } from "./api.js";
+import { getCachedList, setCachedList, setCachedNote } from "./cache.js";
 import { clearDraft, markStarted, saveDraft } from "./drafts.js";
 import { inFolder, setNewNoteFolder } from "./folders.js";
 import { IconMark, IconPlus } from "./icons.js";
@@ -20,6 +20,7 @@ import { Settings } from "./screens/Settings.js";
 import { SignIn } from "./screens/SignIn.js";
 import { Welcome } from "./screens/Welcome.js";
 import { composeShared, stashShare, takeShare } from "./share.js";
+import { showToast } from "./toast.js";
 
 interface Auth {
   checked: boolean;
@@ -357,6 +358,22 @@ export function App() {
     void fetchList(queryRef.current);
   }, [fetchList]);
 
+  // Undo puts the note back the way Restore in Recently deleted does, and opens it again.
+  const undoDelete = useCallback(
+    async (id: string) => {
+      try {
+        const restored = await api.restore(id);
+        await setCachedNote(restored);
+        handleNoteRestored();
+        void refreshLockState();
+        navigate(`/n/${id}`);
+      } catch (err) {
+        showToast(errorText(err, "Could not undo. It’s in Recently deleted."));
+      }
+    },
+    [handleNoteRestored],
+  );
+
   const handleNoteDeleted = useCallback(
     (id: string) => {
       setNotes((prev) => {
@@ -364,8 +381,9 @@ export function App() {
         if (!query.trim() && !folderRef.current) void setCachedList(next);
         return next;
       });
+      showToast("Moved to Recently deleted", { label: "Undo", run: () => void undoDelete(id) });
     },
-    [query],
+    [query, undoDelete],
   );
 
   if (isHostedScreen(current.screen)) {

@@ -1,12 +1,19 @@
 import { render } from "preact";
 import { App } from "./app.js";
+import { Snackbar } from "./Snackbar.js";
 // First, so it catches the browser's install prompt whenever that fires.
 import "./install.js";
 import "./styles.css";
 
 const root = document.getElementById("app");
 if (root) {
-  render(<App />, root);
+  render(
+    <>
+      <App />
+      <Snackbar />
+    </>,
+    root,
+  );
 }
 
 if ("serviceWorker" in navigator) {

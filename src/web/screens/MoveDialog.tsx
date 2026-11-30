@@ -19,15 +19,24 @@ interface Row {
   isNew?: boolean;
 }
 
+// With a mouse, typing a folder name is the quick way; on a touch screen a focused field
+// would open the keyboard over the list of folders.
+const typeFirst = () =>
+  typeof matchMedia === "function" && matchMedia("(hover: hover) and (pointer: fine)").matches;
+
 export function MoveDialog({ current, onPick, onClose }: MoveDialogProps) {
+  const [focusField] = useState(typeFirst);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const folders = useFolders();
   const [text, setText] = useState("");
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    // The dialog would focus the field, its first control; on touch it takes focus itself.
+    if (!focusField) dialog.focus();
+  }, [focusField]);
 
   const typed = text.trim();
   const name = typed ? normalizeFolder(typed) : null;
@@ -63,6 +72,7 @@ export function MoveDialog({ current, onPick, onClose }: MoveDialogProps) {
       ref={dialogRef}
       class="move-dialog"
       aria-labelledby="move-dialog-title"
+      tabIndex={-1}
       onClose={onClose}
     >
       <h1 id="move-dialog-title" class="dialog-title">
@@ -74,7 +84,7 @@ export function MoveDialog({ current, onPick, onClose }: MoveDialogProps) {
         placeholder="Folder name"
         aria-label="Folder name"
         autocomplete="off"
-        autofocus
+        autofocus={focusField}
         value={text}
         onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={(e) => {

@@ -103,13 +103,26 @@ describe("markdown source lines", () => {
       "table:27",
     ]);
     expect(html).toContain(
-      '<li data-line="8"><label class="task-box"><input type="checkbox" data-task="0">',
+      '<li data-line="8" class="task"><div class="task-row"><label class="task-box"><input type="checkbox" data-task="0">',
     );
   });
 
   it("counts Windows line endings and leading blank lines", async () => {
     const html = await renderSafeMarkdown("\r\n\r\nFirst\r\n\r\nSecond");
     expect(lines(html)).toEqual(["p:2", "p:4"]);
+  });
+
+  it("puts a checklist item's own text in a row, apart from the items under it", async () => {
+    const html = await renderSafeMarkdown("- [x] milk\n  - [ ] oat\n- plain", { tasks: true });
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const done = doc.querySelector("li.task-done");
+    expect(done?.querySelector(":scope > .task-row")?.textContent?.trim()).toBe("milk");
+    expect(done?.querySelector(":scope > .task-row input")?.hasAttribute("checked")).toBe(true);
+    const sub = done?.querySelector(":scope > ul > li");
+    expect(sub?.className).toBe("task");
+    expect(sub?.textContent?.trim()).toBe("oat");
+    const plain = doc.querySelectorAll("body > ul > li")[1];
+    expect(plain?.hasAttribute("class")).toBe(false);
   });
 
   it("marks read-only checklists too", async () => {

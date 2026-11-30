@@ -1,3 +1,4 @@
+import type { Renderer as MarkedRenderer, Tokens } from "marked";
 import { findTasks } from "./tasks.js";
 
 function escapeHtml(text: string): string {
@@ -62,6 +63,7 @@ export async function renderSafeMarkdown(
     const seen: boolean[] = [];
     const html = await parse(marked, markdown, (checked) => {
       const n = seen.push(checked) - 1;
+      // No space after it: the label's margin makes the gap, so a crossed-out line starts at the text.
       return `<label class="task-box"><input type="checkbox" data-task="${n}"${checked ? " checked" : ""}></label>`;
     });
     const matches =
@@ -71,7 +73,7 @@ export async function renderSafeMarkdown(
   return parse(
     marked,
     markdown,
-    (checked) => `<input type="checkbox" disabled${checked ? " checked" : ""}>`,
+    (checked) => `<input type="checkbox" disabled${checked ? " checked" : ""}> `,
   );
 }
 
@@ -129,10 +131,18 @@ async function parse(
       code: tag(base.code),
       blockquote: tag(base.blockquote),
       hr: tag(base.hr),
-      listitem: tag(base.listitem),
+      // A checklist item's own line goes in a row of its own, apart from any list under it,
+      // so the whole row can tick the box and a ticked item's sub-items are not struck out.
+      listitem: tag(function (this: MarkedRenderer<string, string>, token: Tokens.ListItem) {
+        if (!token.task) return base.listitem.call(this, token);
+        const own = token.tokens.filter((t) => t.type !== "list");
+        const lists = token.tokens.filter((t) => t.type === "list");
+        const done = token.checked ? " task-done" : "";
+        return `<li class="task${done}"><div class="task-row">${this.parser.parse(own)}</div>${this.parser.parse(lists)}</li>\n`;
+      }),
       table: tag(base.table),
       checkbox({ checked }) {
-        return `${checkbox(checked)} `;
+        return checkbox(checked);
       },
       html({ text }) {
         return escapeHtml(text);

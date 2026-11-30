@@ -220,6 +220,29 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect
     .poll(async () => (await (await page.request.get(noteUrl)).json()).body, { timeout: 5000 })
     .toBe(ticked);
+  // A ticked item is crossed out and quieter, in its place; the box's tap area is 44px.
+  const items = page.locator(".editor-preview li.task");
+  await expect(items.nth(1)).toHaveClass(/task-done/);
+  await expect(items.nth(1).locator(".task-row")).toHaveCSS("text-decoration-line", "line-through");
+  await expect(items.nth(0).locator(".task-row")).toHaveCSS("text-decoration-line", "none");
+  const hit = await page.locator(".editor-preview .task-box").first().boundingBox();
+  expect(hit && hit.width >= 44 && hit.height >= 44).toBe(true);
+  const row = await items.nth(0).locator(".task-row").boundingBox();
+  expect(row?.height).toBeGreaterThanOrEqual(44);
+  // A tap on an item's text ticks it too, and does not start editing; a second tap unticks it.
+  await items.nth(0).getByText("milk").click();
+  await expect(boxes.nth(0)).toBeChecked();
+  await expect(editor).toBeHidden();
+  await expect(items.nth(0)).toHaveClass(/task-done/);
+  await expect
+    .poll(async () => (await (await page.request.get(noteUrl)).json()).body, { timeout: 5000 })
+    .toBe("# Shopping\n- [x] milk\n- [x] milk\n```\n- [ ] code\n```");
+  await items.nth(0).getByText("milk").click();
+  await expect(boxes.nth(0)).not.toBeChecked();
+  await expect(editor).toBeHidden();
+  await expect
+    .poll(async () => (await (await page.request.get(noteUrl)).json()).body, { timeout: 5000 })
+    .toBe(ticked);
 
   // 13. The formatting bar and list typing: Checklist, then two items with Enter.
   await page.setViewportSize({ width: 375, height: 700 });
@@ -256,9 +279,23 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.locator(".note-row", { hasText: "Hello" }).click();
   await expect(editor).toHaveValue("# Hello\nworld\noffline line");
   const helloUrl = `/api/notes/${page.url().split("/n/")[1]}`;
+  const move = page.getByRole("dialog", { name: "Move to folder" });
+  // On a touch screen the folder name field waits for a tap, so no keyboard covers the list.
+  const cdpTouch = await context.newCDPSession(page);
+  await cdpTouch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Move to folder" }).click();
-  const move = page.getByRole("dialog", { name: "Move to folder" });
+  await expect(move.getByRole("button", { name: "No folder" })).toBeVisible();
+  await expect(move.getByLabel("Folder name")).not.toBeFocused();
+  await move.getByRole("button", { name: "Cancel" }).click();
+  await expect(move).toBeHidden();
+  await cdpTouch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await cdpTouch.detach();
+  // With a mouse it is ready to type.
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Move to folder" }).click();
+  await expect(move.getByLabel("Folder name")).toBeFocused();
   await move.getByLabel("Folder name").fill("Work/Ideas");
   await move.getByRole("button", { name: "New folder “Work/Ideas”" }).click();
   await expect(move).toBeHidden();
@@ -357,18 +394,52 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
 
-  // 15. Recently deleted: delete a note, find it there, read it, restore it.
+  // 15. Delete asks nothing: the note goes at once, and Undo, above the New note button,
+  // brings it back and opens it.
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Recently deleted" })).toHaveCount(0);
+  const soupTitle = page.locator(".note-row-title", { hasText: "Soup" });
+  const deleteOpenNote = async () => {
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+  };
   await page.locator(".note-row", { hasText: "Soup" }).click();
   await expect(editor).toHaveValue(/^# Soup/);
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  const soupId = page.url().split("/n/")[1];
+  await deleteOpenNote();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
-  await expect(page.locator(".note-row-title", { hasText: "Soup" })).toHaveCount(0);
-
+  await expect(soupTitle).toHaveCount(0);
+  const snackbar = page.getByRole("status").filter({ hasText: "Moved to Recently deleted" });
+  await expect(snackbar).toBeVisible();
+  await expect(snackbar).toHaveAttribute("aria-live", "polite");
+  const undo = snackbar.getByRole("button", { name: "Undo" });
+  const toastBox = await page.locator(".snackbar").boundingBox();
+  const fabBox = await fab.boundingBox();
+  if (!toastBox || !fabBox) throw new Error("no snackbar or button");
+  expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(fabBox.y);
+  await undo.click();
+  await expect(page).toHaveURL(new RegExp(`/n/${soupId}$`));
+  await expect(editor).toHaveValue(/^# Soup/);
+  await expect(snackbar).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(soupTitle).toBeVisible();
   await page.getByRole("tab", { name: "Folders" }).click();
+  await expect(page.getByRole("tab", { name: "All notes" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Recently deleted/ })).toHaveCount(0);
+
+  // Without Undo the message stays through moving around, then goes, and the note is in
+  // Recently deleted: find it there, read it, restore it.
+  await page.getByRole("tab", { name: "All notes" }).click();
+  await page.locator(".note-row", { hasText: "Soup" }).click();
+  await expect(editor).toHaveValue(/^# Soup/);
+  await deleteOpenNote();
+  await expect(snackbar).toBeVisible();
+  await expect(soupTitle).toHaveCount(0);
+  await page.getByRole("tab", { name: "Folders" }).click();
+  await expect(snackbar).toBeVisible();
+  await expect(snackbar).toBeHidden({ timeout: 8000 });
+
   const trashRow = page.getByRole("link", { name: /Recently deleted/ });
   await expect(trashRow.locator(".folder-count")).toHaveText("1");
   await trashRow.click();
@@ -397,10 +468,9 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
     await page.getByRole("button", { name: "New note" }).click();
     await editor.fill(`# ${title}\nbye`);
     await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
-    await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Delete" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await deleteOpenNote();
     await expect(page.locator(".note-row-title", { hasText: title })).toHaveCount(0);
+    await expect(snackbar).toBeVisible();
   }
   await page.goto("/trash");
   const goneOne = page.locator(".note-row", { hasText: "Gone one" });

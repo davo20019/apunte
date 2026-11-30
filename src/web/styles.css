@@ -11,7 +11,7 @@
   --active-row-dark: #25252b;
   --text-light: #141416;
   --text-dark: #f2f2f4;
-  --muted-light: #6e6e73;
+  --muted-light: #68686d;
   --muted-dark: #94949c;
   --subtle-light: #9e9ea6;
   --subtle-dark: #686870;
@@ -25,6 +25,9 @@
   --accent-text-dark: #07192d;
   --danger-light: #c92a2a;
   --danger-dark: #ff6b6b;
+  /* Behind white text: the dark theme's --danger is too light for it. */
+  --danger-solid-light: #c92a2a;
+  --danger-solid-dark: #d93025;
   --danger-soft-light: rgba(201, 42, 42, 0.09);
   --danger-soft-dark: rgba(255, 107, 107, 0.14);
   --warn-light: #b86b00;
@@ -45,6 +48,7 @@
   --accent-soft: var(--accent-soft-light);
   --accent-text: var(--accent-text-light);
   --danger: var(--danger-light);
+  --danger-solid: var(--danger-solid-light);
   --danger-soft: var(--danger-soft-light);
   --warn: var(--warn-light);
   --warn-soft: var(--warn-soft-light);
@@ -63,6 +67,7 @@
     --accent-soft: var(--accent-soft-dark);
     --accent-text: var(--accent-text-dark);
     --danger: var(--danger-dark);
+    --danger-solid: var(--danger-solid-dark);
     --danger-soft: var(--danger-soft-dark);
     --warn: var(--warn-dark);
     --warn-soft: var(--warn-soft-dark);
@@ -82,6 +87,7 @@
     --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
     --accent-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
     --danger: light-dark(var(--danger-light), var(--danger-dark));
+    --danger-solid: light-dark(var(--danger-solid-light), var(--danger-solid-dark));
     --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
     --warn: light-dark(var(--warn-light), var(--warn-dark));
     --warn-soft: light-dark(var(--warn-soft-light), var(--warn-soft-dark));
@@ -500,6 +506,8 @@ button:disabled {
   display: flex;
   align-items: center;
   width: 100%;
+  /* The field is 4px taller than the pill; the header keeps its spacing. */
+  margin-block: -2px;
 }
 
 .search-icon {
@@ -509,18 +517,45 @@ button:disabled {
   pointer-events: none;
 }
 
-.search-input {
-  width: 100%;
-  min-height: 40px;
-  padding: 0 38px 0 36px;
+/* The pill is 40px tall and drawn behind the field, which is 44px so taps just above or
+   below it still land. */
+.search-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 2px 0;
   border: 1px solid transparent;
   border-radius: 10px;
   background: var(--surface);
-  color: var(--text);
-  font-size: 1.0625rem;
+  pointer-events: none;
   transition:
     background-color 140ms ease-out,
     border-color 140ms ease-out;
+}
+
+.search-wrap:focus-within::before {
+  border-color: var(--border);
+  background: var(--bg);
+}
+
+.search-wrap:has(.search-input:focus-visible)::before {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.search-input {
+  position: relative;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 38px 0 36px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 1.0625rem;
+}
+
+.search-input:focus-visible {
+  outline: none;
 }
 
 .search-input::-webkit-search-cancel-button {
@@ -529,11 +564,6 @@ button:disabled {
 
 .search-input::placeholder {
   color: var(--subtle);
-}
-
-.search-input:focus {
-  border-color: var(--border);
-  background: var(--bg);
 }
 
 .search-clear {
@@ -563,7 +593,7 @@ button:disabled {
   border: 1px solid var(--border);
   font-size: 0.8125rem;
   font-weight: 500;
-  color: var(--subtle);
+  color: var(--muted);
   pointer-events: none;
 }
 
@@ -649,7 +679,7 @@ button:disabled {
   align-items: center;
   gap: 5px;
   flex: none;
-  color: var(--subtle);
+  color: var(--muted);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
@@ -670,7 +700,7 @@ button:disabled {
 }
 
 .note-row-path {
-  color: var(--subtle);
+  color: var(--muted);
   font-weight: 500;
 }
 
@@ -817,7 +847,7 @@ button:disabled {
 .pl-marker {
   flex: none;
   min-width: 0.7em;
-  color: var(--subtle);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -849,7 +879,7 @@ button:disabled {
 }
 
 .pl-done .pl-text {
-  color: var(--subtle);
+  color: var(--muted);
   text-decoration: line-through;
 }
 
@@ -858,7 +888,7 @@ button:disabled {
   align-items: center;
   gap: 5px;
   margin-top: 2px;
-  color: var(--subtle);
+  color: var(--muted);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
@@ -914,6 +944,7 @@ button:disabled {
 }
 
 .editor-pill-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -926,6 +957,19 @@ button:disabled {
   font-size: 1rem;
   font-weight: 550;
   cursor: pointer;
+}
+
+/* Small controls keep their look; an invisible edge makes the tap area 44px. */
+.editor-pill-btn::after,
+.search-clear::after,
+.note-meta-folder::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.note-meta-folder::after {
+  inset: -6px;
 }
 
 .editor-pill-btn:hover {
@@ -1015,10 +1059,31 @@ button:disabled {
   margin-top: 0.28em;
 }
 
-/* Checklist items: the box replaces the bullet; the tap area is 44px around a 20px box. */
-.editor-preview li:has(> .task-box, > p > .task-box) {
+/* Checklist items: the box replaces the bullet; the tap area is 44px around a 22px box,
+   and a tap on the item's text ticks it too. */
+.editor-preview li.task {
   list-style: none;
   margin-left: -1.4em;
+}
+
+/* Each item's row is at least 44px tall, so rows, like their boxes, never share a tap. */
+.editor-preview li.task + li.task {
+  margin-top: 0;
+}
+
+.task-row {
+  min-height: 44px;
+  padding-block: max(0px, calc((44px - 1.55em) / 2));
+}
+
+/* Ticked items stay where they are, crossed out and quieter. */
+.task-done > .task-row {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.task-row:has(input:not(:disabled)) {
+  cursor: pointer;
 }
 
 .task-box {
@@ -1027,14 +1092,14 @@ button:disabled {
   justify-content: center;
   width: 44px;
   height: 44px;
-  margin: -12px -8px -12px -12px;
+  margin: -11px -1px -11px -11px;
   vertical-align: middle;
   cursor: pointer;
 }
 
 .task-box input {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   margin: 0;
   accent-color: var(--text);
   cursor: inherit;
@@ -1118,7 +1183,7 @@ button:disabled {
   border-radius: 999px;
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--subtle);
+  color: var(--muted);
   pointer-events: none;
 }
 
@@ -1569,13 +1634,13 @@ dialog[open]::backdrop {
 }
 
 .btn.danger-solid {
-  background: var(--danger);
+  background: var(--danger-solid);
   color: #ffffff;
 }
 
 .btn.danger-solid:hover {
   opacity: 0.92;
-  background: var(--danger);
+  background: var(--danger-solid);
 }
 
 .btn.text-danger {
@@ -1984,9 +2049,13 @@ dialog[open]::backdrop {
   padding: 0 24px 4px;
   font-size: 0.875rem;
   color: var(--muted);
+  /* Above the note, so the folder link's tap area is not covered by it. */
+  position: relative;
+  z-index: 1;
 }
 
 .note-meta-folder {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2170,4 +2239,91 @@ dialog .lock-gate-sub {
   margin: 8px 4px 0;
   font-size: 0.875rem;
   color: var(--muted);
+}
+
+/* Snackbar: one short message at the bottom, with Undo. Dark in both themes, like the
+   system's own; on a phone it sits above the floating New note button. */
+.snackbar-region {
+  position: fixed;
+  left: calc(16px + env(safe-area-inset-left));
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+@media (max-width: 799px) {
+  .shell[data-view="list"]:has(.fab) + .snackbar-region {
+    bottom: calc(16px + 56px + 12px + env(safe-area-inset-bottom));
+  }
+}
+
+.snackbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 480px;
+  min-height: 52px;
+  padding: 4px 4px 4px 16px;
+  border-radius: 12px;
+  background: #2a2a2e;
+  color: #f2f2f4;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.16),
+    0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 0.9375rem;
+  pointer-events: auto;
+  animation: snackbar-in 180ms ease-out;
+}
+
+.snackbar-text {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0;
+}
+
+.snackbar-action {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #4da3ff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.snackbar-action:hover {
+  background: rgba(77, 163, 255, 0.16);
+}
+
+.snackbar-action:focus-visible {
+  outline-color: #4da3ff;
+}
+
+@media (prefers-color-scheme: dark) {
+  .snackbar {
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.12),
+      0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+}
+
+@keyframes snackbar-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snackbar {
+    animation: none;
+  }
 }

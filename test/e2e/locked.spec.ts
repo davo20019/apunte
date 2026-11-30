@@ -318,8 +318,11 @@ test("locked notes end-to-end: PRF passkey, password/recovery, leak checks, tras
   // 7. Recently deleted: locked note requires unlock before rendering, and restores locked.
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.locator(".note-row", { hasText: "Bitmart account" })).toHaveCount(0);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Moved to Recently deleted" }),
+  ).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(SECRET);
 
   await page.getByRole("button", { name: "Lock notes" }).click();
   await page.goto(`/trash/${noteId}`);
