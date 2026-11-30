@@ -12,11 +12,12 @@ import {
   setCachedNote,
 } from "../../src/web/cache.js";
 
-const note = (id: string): Note => ({
+const note = (id: string, locked: string | null = null): Note => ({
   id,
   userId: "owner",
   title: id,
   body: id,
+  locked,
   version: 1,
   path: null,
   source: null,
@@ -37,7 +38,15 @@ afterEach(() => {
 describe("cache", () => {
   it("clears the cached list, notes, and note index", async () => {
     await setCachedList([
-      { id: "one", title: "One", path: null, updatedAt: 1, updatedBy: "owner", snippet: "text" },
+      {
+        id: "one",
+        title: "One",
+        path: null,
+        updatedAt: 1,
+        updatedBy: "owner",
+        snippet: "text",
+        locked: false,
+      },
     ]);
     await Promise.all([setCachedNote(note("one")), setCachedNote(note("two"))]);
     expect(await getCachedList()).not.toBeNull();
@@ -52,10 +61,55 @@ describe("cache", () => {
   it("round-trips the list", async () => {
     expect(await getCachedList()).toBeNull();
     const list: NoteSummary[] = [
-      { id: "one", title: "One", path: null, updatedAt: 1, updatedBy: "owner", snippet: "text" },
+      {
+        id: "one",
+        title: "One",
+        path: null,
+        updatedAt: 1,
+        updatedBy: "owner",
+        snippet: "text",
+        locked: false,
+      },
     ];
     await setCachedList(list);
     expect(await getCachedList()).toEqual(list);
+  });
+
+  it("stores envelope-only for locked notes and drops stale plain cached notes on list refresh", async () => {
+    const env =
+      '{"v":1,"kid":"kid-12345678","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA=="}';
+    // Even if a caller passes decrypted body on a locked note, cache strips it to title-only.
+    await setCachedNote({ ...note("sec", env), title: "Bank", body: "# Bank\nsecret pin 1234" });
+    const stored = await getCachedNote("sec");
+    expect(stored?.body).toBe("Bank");
+    expect(stored?.locked).toBe(env);
+
+    // A previously plain cached note is dropped when list refresh reports it as locked.
+    await setCachedNote({ ...note("newly-locked"), body: "old plaintext" });
+    await setCachedList([
+      {
+        id: "newly-locked",
+        title: "Newly locked",
+        path: null,
+        updatedAt: 2,
+        updatedBy: "owner",
+        snippet: "should be stripped",
+        locked: true,
+      },
+      {
+        id: "sec",
+        title: "Bank",
+        path: null,
+        updatedAt: 2,
+        updatedBy: "owner",
+        snippet: "",
+        locked: true,
+      },
+    ]);
+    expect(await getCachedNote("newly-locked")).toBeNull();
+    expect(await getCachedNote("sec")).not.toBeNull();
+    const cachedList = await getCachedList();
+    expect(cachedList?.[0]?.snippet).toBe("");
   });
 
   it("keeps the most recent 50 of 51 notes", async () => {

@@ -4,8 +4,8 @@ import { clearDraft, listDrafts, saveDraft } from "./drafts.js";
 
 export type SaveStatus = "Saving" | "Saved" | "Not saved — retrying" | "";
 
-// Limits that retrying cannot fix; the draft stays and the editor says why.
-const LIMIT_CODES = ["note_limit", "storage_full"];
+// Errors that retrying cannot fix; edits stay in memory (and draft if persisted) and the editor says why.
+const STOP_CODES = ["note_limit", "storage_full", "locked", "too_large", "lock_required"];
 
 function conflictCopy(body: string, server: Note): { title: string; body: string } {
   const title = `${server.title} (conflict copy)`;
@@ -19,13 +19,15 @@ export function createSaver(opts: {
   baseVersion: number;
   /** A folder to send with the next save (a new note started in a folder, a resumed move). */
   path?: string | null;
+  /** When true, never write drafts to localStorage (used for locked notes). */
+  noPersist?: boolean;
   put: typeof api.put;
   newId: () => string;
   onStatus: (s: SaveStatus) => void;
   onConflict: (copy: { id: string; title: string }, server: Note, hasNewerEdit?: boolean) => void;
   /** The plan ended (402): saving has stopped and the draft is kept. */
   onPlanEnded?: () => void;
-  /** A limit was hit (`note_limit`, `storage_full`): not retried, the draft is kept. */
+  /** A non-retryable error was hit (`note_limit`, `storage_full`, `locked`, `too_large`, `lock_required`). */
   onError?: (code: string) => void;
   debounceMs?: number;
   retryMs?: number[];
@@ -35,6 +37,11 @@ export function createSaver(opts: {
   move(path: string | null, body: string): void;
   flush(): Promise<void>;
   waitIdle(): Promise<void>;
+  isDirty(): boolean;
+  getBody(): string;
+  getBaseVersion(): number;
+  getPendingPath(): string | null | undefined;
+  clearMemory(): void;
   dispose(): void;
 } {
   let baseVersion = opts.baseVersion;
@@ -56,6 +63,7 @@ export function createSaver(opts: {
   }
 
   function persist() {
+    if (opts.noPersist) return;
     saveDraft({
       id: opts.id,
       body,
@@ -63,6 +71,11 @@ export function createSaver(opts: {
       at: Date.now(),
       ...(moveTo !== undefined ? { path: moveTo } : {}),
     });
+  }
+
+  function clearPersistedDraft() {
+    if (opts.noPersist) return;
+    clearDraft(opts.id);
   }
 
   function schedule(delay: number) {
@@ -101,7 +114,7 @@ export function createSaver(opts: {
           baseVersion = result.conflict.version;
           if (moveTo === sentMove) moveTo = undefined;
           // Preserve any edit made while either request was pending.
-          if (revision === sentRevision) clearDraft(opts.id);
+          if (revision === sentRevision) clearPersistedDraft();
           else persist();
           opts.onConflict(
             { id: copyId, title: copy.title },
@@ -115,7 +128,7 @@ export function createSaver(opts: {
         if (dirty) {
           persist();
         } else {
-          clearDraft(opts.id);
+          clearPersistedDraft();
           opts.onStatus("Saved");
         }
       } catch (error) {
@@ -127,8 +140,10 @@ export function createSaver(opts: {
           opts.onPlanEnded?.();
           return;
         }
-        const code = errorCode(error);
-        if (code && LIMIT_CODES.includes(code)) {
+        const code =
+          errorCode(error) ??
+          (error instanceof Error && STOP_CODES.includes(error.message) ? error.message : null);
+        if (code && STOP_CODES.includes(code)) {
           opts.onStatus("");
           opts.onError?.(code);
           return;
@@ -181,6 +196,17 @@ export function createSaver(opts: {
     },
     flush: start,
     waitIdle: () => active ?? Promise.resolve(),
+    isDirty: () => dirty,
+    getBody: () => body,
+    getBaseVersion: () => baseVersion,
+    getPendingPath: () => moveTo,
+    clearMemory() {
+      cancelTimer();
+      body = "";
+      dirty = false;
+      moveTo = undefined;
+      retryIndex = 0;
+    },
     dispose() {
       disposed = true;
       cancelTimer();
@@ -193,9 +219,14 @@ export async function resumeDrafts(
   newId: () => string,
   onConflict?: (copy: { id: string; title: string }, server: Note) => void,
   skipId?: string | null,
+  lockedIds?: ReadonlySet<string>,
 ): Promise<void> {
   for (const draft of listDrafts()) {
     if (skipId && draft.id === skipId) continue;
+    if (lockedIds?.has(draft.id)) {
+      clearDraft(draft.id);
+      continue;
+    }
     try {
       const result =
         draft.path === undefined
@@ -204,6 +235,10 @@ export async function resumeDrafts(
       if (result.ok) {
         clearDraft(draft.id);
       } else {
+        if (result.conflict.locked !== null) {
+          clearDraft(draft.id);
+          continue;
+        }
         const copy = conflictCopy(draft.body, result.conflict);
         const copyId = newId();
         const copyPath = draft.path === undefined ? result.conflict.path : draft.path;
@@ -214,8 +249,11 @@ export async function resumeDrafts(
         clearDraft(draft.id);
         onConflict?.({ id: copyId, title: copy.title }, result.conflict);
       }
-    } catch {
-      // Leave the draft for a future startup or manual retry.
+    } catch (err) {
+      if (err instanceof ApiError && errorCode(err) === "locked") {
+        clearDraft(draft.id);
+      }
+      // Leave other failed drafts for a future startup or manual retry.
     }
   }
 }

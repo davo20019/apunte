@@ -1,4 +1,12 @@
 import type { Note, NoteSummary, Scope, TokenInfo, TrashedNote } from "../server/types.js";
+import type { LockStateResponse, LockWrapKind } from "../shared/lock.js";
+
+let onUnauthorized: (() => void) | null = null;
+
+/** Registers a callback fired whenever any API request returns HTTP 401. */
+export function setOnUnauthorized(fn: (() => void) | null): void {
+  onUnauthorized = fn;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -36,6 +44,13 @@ const ERROR_COPY: Record<string, string> = {
   rate_limited: "Too many tries. Wait a bit.",
   invalid_email: "That email does not look right.",
   account_exists: "You already have an account. Sign in.",
+  locked: "This note was locked on another device.",
+  already_setup: "Locked notes were already set up on another device.",
+  last_wrap: "This unlock method cannot be removed.",
+  stale_kid: "Your lock key changed on another device. Lock and unlock again.",
+  lock_not_setup: "Set up locked notes first.",
+  too_large: "This note is too large to save.",
+  lock_required: "Unlock your locked notes to save changes.",
 };
 
 /** The server's `{ error }` code, or null when the failure was not an API error. */
@@ -52,13 +67,15 @@ export function errorText(err: unknown, fallback: string): string {
 }
 
 async function request(path: string, method = "GET", body?: unknown): Promise<Response> {
-  return fetch(path, {
+  const response = await fetch(path, {
     method,
     credentials: "same-origin",
     ...(body === undefined
       ? {}
       : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
+  if (response.status === 401) onUnauthorized?.();
+  return response;
 }
 
 async function readBody(response: Response): Promise<unknown> {
@@ -83,6 +100,29 @@ async function empty(path: string, method: string, body?: unknown): Promise<void
 
 const notePath = (id: string) => `/api/notes/${encodeURIComponent(id)}`;
 
+const LOCK_CONFLICT_ERRORS = new Set(["locked", "stale_kid", "lock_not_setup"]);
+
+function handlePutResponse(
+  response: Response,
+  data: unknown,
+): { ok: true; note: Note } | { ok: false; conflict: Note } {
+  if (response.status === 409) {
+    const err = (data as { error?: unknown } | null)?.error;
+    if (
+      !(typeof err === "string" && LOCK_CONFLICT_ERRORS.has(err)) &&
+      typeof data === "object" &&
+      data !== null &&
+      "note" in data &&
+      data.note
+    ) {
+      return { ok: false, conflict: (data as { note: Note }).note };
+    }
+    throw new ApiError(409, data);
+  }
+  if (!response.ok) throw new ApiError(response.status, data);
+  return { ok: true, note: data as Note };
+}
+
 export const api = {
   me: () => json<MeResponse>("/api/auth/me"),
   list(q?: string, cursor?: string, folder?: string) {
@@ -103,17 +143,68 @@ export const api = {
     body: string,
     version: number,
     path?: string | null,
+    opts?: { unlock?: true },
   ): Promise<{ ok: true; note: Note } | { ok: false; conflict: Note }> {
-    const response = await request(
-      notePath(id),
-      "PUT",
-      path === undefined ? { body, version } : { body, version, path },
-    );
+    const payload: Record<string, unknown> = { body, version };
+    if (path !== undefined) payload.path = path;
+    if (opts?.unlock) payload.unlock = true;
+    const response = await request(notePath(id), "PUT", payload);
     const data = await readBody(response);
-    if (response.status === 409) return { ok: false, conflict: (data as { note: Note }).note };
-    if (!response.ok) throw new ApiError(response.status, data);
-    return { ok: true, note: data as Note };
+    return handlePutResponse(response, data);
   },
+  /** Saves an encrypted locked note envelope with its visible single-line title. */
+  async putLocked(
+    id: string,
+    input: { title: string; locked: string; version: number; path?: string | null },
+  ): Promise<{ ok: true; note: Note } | { ok: false; conflict: Note }> {
+    const payload: Record<string, unknown> = {
+      title: input.title,
+      locked: input.locked,
+      version: input.version,
+    };
+    if (input.path !== undefined) payload.path = input.path;
+    const response = await request(notePath(id), "PUT", payload);
+    const data = await readBody(response);
+    return handlePutResponse(response, data);
+  },
+  getLock: () => json<LockStateResponse>("/api/lock"),
+  setupLock: (input: {
+    kid: string;
+    wraps: Array<{
+      id: string;
+      kind: LockWrapKind;
+      credentialId?: string | null;
+      salt: string;
+      params?: Record<string, unknown> | null;
+      wrapped: string;
+    }>;
+  }) => json<LockStateResponse>("/api/lock/setup", "POST", input),
+  addLockWrap: (input: {
+    id: string;
+    kid: string;
+    kind: "passkey";
+    credentialId: string;
+    salt: string;
+    params?: Record<string, unknown> | null;
+    wrapped: string;
+  }) => json<LockStateResponse>("/api/lock/wraps", "POST", input),
+  replacePasswordWrap: (input: {
+    id: string;
+    kid: string;
+    salt: string;
+    params: Record<string, unknown>;
+    wrapped: string;
+  }) => json<LockStateResponse>("/api/lock/wraps/password", "PUT", input),
+  replaceRecoveryWrap: (input: {
+    id: string;
+    kid: string;
+    salt: string;
+    params?: Record<string, unknown> | null;
+    wrapped: string;
+  }) => json<LockStateResponse>("/api/lock/wraps/recovery", "PUT", input),
+  deleteLockWrap: (id: string) => empty(`/api/lock/wraps/${encodeURIComponent(id)}`, "DELETE"),
+  resetLock: (confirm: "RESET") =>
+    json<{ deleted: number }>("/api/lock/reset", "POST", { confirm }),
   remove: (id: string) => empty(notePath(id), "DELETE"),
   trash: (cursor?: string) =>
     json<{ notes: TrashedNote[]; nextCursor: string | null }>(
@@ -152,6 +243,7 @@ export const api = {
       headers: { "Content-Type": contentType },
       body: data as Uint8Array<ArrayBuffer>,
     });
+    if (response.status === 401) onUnauthorized?.();
     const body = await readBody(response);
     if (!response.ok) throw new ApiError(response.status, body);
   },
@@ -161,6 +253,7 @@ export const api = {
     ),
   async getFile(key: string): Promise<Uint8Array> {
     const response = await fetch(`/files/${key}`, { credentials: "same-origin" });
+    if (response.status === 401) onUnauthorized?.();
     if (!response.ok) throw new ApiError(response.status, await readBody(response));
     return new Uint8Array(await response.arrayBuffer());
   },

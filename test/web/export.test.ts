@@ -1,18 +1,46 @@
 import { strFromU8, unzipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Note } from "../../src/server/types";
-import { ApiError } from "../../src/web/api";
-import { buildExport, type ExportProgress, type ExportSource } from "../../src/web/export/run";
+import {
+  type ExportedLockedNote,
+  type ExportedLockWraps,
+  LOCK_WRAPS_FILE_NAME,
+  LOCKED_NOTES_README_NAME,
+  LOCKED_NOTES_README_TEXT,
+  type LockStateResponse,
+} from "../../src/shared/lock.js";
+import { ApiError, api } from "../../src/web/api";
+import {
+  buildExport,
+  downloadExport,
+  type ExportProgress,
+  type ExportSource,
+} from "../../src/web/export/run";
+import { decryptNoteBody, encryptNoteBody, generateLockKey } from "../../src/web/lock-crypto.js";
+import {
+  IDLE_LOCK_MS,
+  lockUnlocked,
+  resetLockSessionForTests,
+  setUnlockedKey,
+} from "../../src/web/lock-session.js";
 
 const ID1 = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
+const ID3 = "33333333-3333-4333-8333-333333333333";
 
-function note(id: string, title: string, body: string, path: string | null): Note {
+function note(
+  id: string,
+  title: string,
+  body: string,
+  path: string | null,
+  locked: string | null = null,
+): Note {
   return {
     id,
     userId: "u1",
     title,
     body,
+    locked,
     path,
     source: null,
     sourceRef: null,
@@ -25,7 +53,12 @@ function note(id: string, title: string, body: string, path: string | null): Not
 }
 
 /** A fake API that pages one item at a time, to exercise the cursors. */
-function fakeSource(notes: Note[], files: Map<string, Uint8Array>, broken: Set<string>) {
+function fakeSource(
+  notes: Note[],
+  files: Map<string, Uint8Array>,
+  broken: Set<string>,
+  extra?: Partial<Pick<ExportSource, "getLock" | "decryptNote">>,
+) {
   const keys = [...files.keys(), ...broken];
   const page = <T>(items: T[], cursor?: string) => {
     const at = cursor ? Number(cursor) : 0;
@@ -42,6 +75,7 @@ function fakeSource(notes: Note[], files: Map<string, Uint8Array>, broken: Set<s
           updatedAt: n.updatedAt,
           updatedBy: n.updatedBy,
           snippet: "",
+          locked: n.locked !== null,
         })),
         nextCursor: next,
       };
@@ -60,9 +94,14 @@ function fakeSource(notes: Note[], files: Map<string, Uint8Array>, broken: Set<s
       if (!data) throw new ApiError(500, null);
       return data;
     },
+    ...extra,
   };
   return source;
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("full export in the browser", () => {
   it("zips notes and files at the script's paths with relative links, skipping broken files", async () => {
@@ -106,5 +145,158 @@ describe("full export in the browser", () => {
       throw new ApiError(500, null);
     };
     await expect(buildExport(source)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("exports locked notes as .locked.json with LOCKED-NOTES.txt and password/recovery lock-wraps.json", async () => {
+    const { key, kid } = await generateLockKey();
+    const secretBody = `# Vault\n\nSee [Alpha](/n/${ID1}) and ![img](/files/docs/a.png)`;
+    const envelope = await encryptNoteBody(key, secretBody, "u1", ID3, kid);
+
+    const lockState: LockStateResponse = {
+      userId: "u1",
+      kid,
+      lockedCount: 1,
+      wraps: [
+        {
+          id: "w-pass",
+          kid,
+          kind: "password",
+          credentialId: null,
+          salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+          params: { kdf: "pbkdf2-sha256", iterations: 600_000 },
+          wrapped: "{}",
+          createdAt: 1,
+        },
+        {
+          id: "w-rec",
+          kid,
+          kind: "recovery",
+          credentialId: null,
+          salt: "BBBBBBBBBBBBBBBBBBBBBB==",
+          params: null,
+          wrapped: "{}",
+          createdAt: 1,
+        },
+        {
+          id: "w-pk",
+          kid,
+          kind: "passkey",
+          credentialId: "cred-1",
+          salt: "CCCCCCCCCCCCCCCCCCCCCC==",
+          params: null,
+          wrapped: "{}",
+          createdAt: 1,
+        },
+      ],
+    };
+
+    const notes = [
+      note(ID1, "Alpha", `# Alpha\n\n[Vault](/n/${ID3})`, null),
+      note(ID3, "Vault", "Vault", "Private", envelope),
+    ];
+    const source = fakeSource(notes, new Map(), new Set(), {
+      getLock: async () => lockState,
+    });
+    const result = await buildExport(source);
+    const entries = unzipSync(new Uint8Array(await result.blob.arrayBuffer()));
+
+    expect(Object.keys(entries).sort()).toEqual([
+      LOCKED_NOTES_README_NAME,
+      LOCK_WRAPS_FILE_NAME,
+      "notes/alpha-11111111.md",
+      "notes/private/vault-33333333.locked.json",
+    ]);
+
+    expect(strFromU8(entries["notes/alpha-11111111.md"] as Uint8Array)).toContain(
+      "[Vault](private/vault-33333333.locked.json)",
+    );
+    expect(strFromU8(entries[LOCKED_NOTES_README_NAME] as Uint8Array)).toBe(
+      LOCKED_NOTES_README_TEXT,
+    );
+
+    const lockedPayload = JSON.parse(
+      strFromU8(entries["notes/private/vault-33333333.locked.json"] as Uint8Array),
+    ) as ExportedLockedNote;
+    expect(lockedPayload.id).toBe(ID3);
+    expect(lockedPayload.userId).toBe("u1");
+    expect(lockedPayload.title).toBe("Vault");
+    expect(await decryptNoteBody(key, JSON.stringify(lockedPayload.envelope), "u1", ID3)).toBe(
+      secretBody,
+    );
+
+    const wrapsPayload = JSON.parse(
+      strFromU8(entries[LOCK_WRAPS_FILE_NAME] as Uint8Array),
+    ) as ExportedLockWraps;
+    expect(wrapsPayload.v).toBe(1);
+    expect(wrapsPayload.userId).toBe("u1");
+    expect(wrapsPayload.kid).toBe(kid);
+    expect(wrapsPayload.wraps.map((w) => w.kind).sort()).toEqual(["password", "recovery"]);
+  });
+
+  it("decrypts locked notes to .md with rewritten links when includeLockedPlaintext is true", async () => {
+    const { key, kid } = await generateLockKey();
+    const secretBody = `# Vault\n\nSee [Alpha](/n/${ID1}) and ![pic](/files/docs/a.png)`;
+    const envelope = await encryptNoteBody(key, secretBody, "u1", ID3, kid);
+
+    const notes = [
+      note(ID1, "Alpha", `# Alpha\n\n[Vault](/n/${ID3})`, null),
+      note(ID3, "Vault", "Vault", "Private", envelope),
+    ];
+    const getLock = vi.fn();
+    const source = fakeSource(notes, new Map(), new Set(), {
+      getLock,
+      decryptNote: (env, id) => decryptNoteBody(key, env, "u1", id),
+    });
+
+    const result = await buildExport(source, undefined, { includeLockedPlaintext: true });
+    const entries = unzipSync(new Uint8Array(await result.blob.arrayBuffer()));
+
+    expect(Object.keys(entries).sort()).toEqual([
+      "notes/alpha-11111111.md",
+      "notes/private/vault-33333333.md",
+    ]);
+    expect(getLock).not.toHaveBeenCalled();
+    expect(strFromU8(entries["notes/alpha-11111111.md"] as Uint8Array)).toContain(
+      "[Vault](private/vault-33333333.md)",
+    );
+    const decrypted = strFromU8(entries["notes/private/vault-33333333.md"] as Uint8Array);
+    expect(decrypted).toContain("[Alpha](../alpha-11111111.md)");
+    expect(decrypted).toContain("![pic](../../files/docs/a.png)");
+  });
+
+  it("pauses auto-lock during downloadExport and resumes in finally", async () => {
+    vi.useFakeTimers();
+    try {
+      resetLockSessionForTests();
+      const { key, kid } = await generateLockKey();
+      setUnlockedKey(key, kid, "u1");
+
+      let resolveList!: (val: { notes: []; nextCursor: null }) => void;
+      vi.spyOn(api, "list").mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveList = resolve;
+          }),
+      );
+      vi.spyOn(api, "listFiles").mockResolvedValueOnce({ keys: [], nextCursor: null });
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+      const running = downloadExport();
+      // While export is running, idle timer is paused and does not lock after 2x IDLE_LOCK_MS.
+      await vi.advanceTimersByTimeAsync(IDLE_LOCK_MS * 2);
+      expect(lockUnlocked.value).toBe(true);
+
+      resolveList({ notes: [], nextCursor: null });
+      await running;
+      expect(lockUnlocked.value).toBe(true);
+
+      // Once finished, resumeAutoLock restarts the 5-minute countdown.
+      await vi.advanceTimersByTimeAsync(IDLE_LOCK_MS);
+      expect(lockUnlocked.value).toBe(false);
+    } finally {
+      resetLockSessionForTests();
+      vi.useRealTimers();
+    }
   });
 });
