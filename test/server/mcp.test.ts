@@ -233,6 +233,12 @@ describe("MCP endpoint", () => {
       await call(app, readToken, "search_notes", { query: "sourdough" }),
     );
     expect(found.notes.map((n) => n.id)).toEqual([created.id]);
+    // Card previews are for the web app's list, not agents.
+    expect(found.notes[0]).not.toHaveProperty("preview");
+    const listed = parse<{ notes: object[] }>(
+      await call(app, readToken, "search_notes", { query: "" }),
+    );
+    expect(listed.notes[0]).not.toHaveProperty("preview");
 
     const quoted = parse<{ notes: unknown[] }>(
       await call(app, readToken, "search_notes", { query: '"' }),

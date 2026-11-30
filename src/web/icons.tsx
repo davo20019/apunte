@@ -248,3 +248,24 @@ export function IconUnlock(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconGrid(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 19} class={props.class}>
+      <rect x="4" y="4" width="6.5" height="6.5" rx="1.75" />
+      <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.75" />
+      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.75" />
+      <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.75" />
+    </Svg>
+  );
+}
+
+export function IconRows(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 19} class={props.class}>
+      <path d="M4 6.5h16" />
+      <path d="M4 12h16" />
+      <path d="M4 17.5h16" />
+    </Svg>
+  );
+}

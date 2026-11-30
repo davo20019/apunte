@@ -402,4 +402,55 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.getByRole("button", { name: "Folders", exact: true }).click();
   await expect(page.getByRole("tab", { name: "All notes" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Recently deleted/ })).toHaveCount(0);
+
+  // 16. Grid: cards with checklists drawn, for all notes, folders and search; it opens notes
+  // and is remembered after a reload; then back to the list.
+  await page.goto("/");
+  await page.getByRole("tab", { name: "All notes" }).click();
+  await expect(page.locator(".note-row").first()).toBeVisible();
+  await page.getByRole("button", { name: "Show as grid" }).click();
+  const asList = page.getByRole("button", { name: "Show as list" });
+  await expect(asList).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".note-row")).toHaveCount(0);
+  const shopping = page
+    .locator(".note-card")
+    .filter({ has: page.locator(".note-card-title", { hasText: /^Shopping$/ }) });
+  await expect(shopping).toBeVisible();
+  await expect(shopping.locator(".pl-task")).toHaveCount(2);
+  await expect(shopping.locator(".pl-task.pl-done")).toHaveCount(1);
+  await expect(shopping.locator(".pl-done .pl-text")).toHaveCSS(
+    "text-decoration-line",
+    "line-through",
+  );
+  await expect(shopping.locator(".pl", { hasText: "- [ ] code" })).toBeVisible();
+
+  await page.getByLabel("Search notes").fill("Soup");
+  await expect(page.locator(".note-card-title", { hasText: "Soup" })).toBeVisible();
+  await page.getByLabel("Search notes").fill("");
+  await page.goto("/?folder=Work");
+  await expect(page.locator(".note-card")).toHaveCount(inWork + 1);
+  await expect(
+    page.locator(".note-card", { hasText: "Hello" }).locator(".note-card-path"),
+  ).toHaveText("Ideas");
+
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/$/);
+  await shopping.click();
+  await expect(page).toHaveURL(/\/n\/[0-9a-f-]{36}$/);
+  await expect(page.locator(".editor-preview input[type=checkbox]")).toHaveCount(2);
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(shopping).toBeVisible();
+  await page.reload();
+  await expect(shopping).toBeVisible();
+  await expect(asList).toHaveAttribute("aria-pressed", "true");
+
+  await asList.click();
+  await expect(page.getByRole("button", { name: "Show as grid" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(page.locator(".note-card")).toHaveCount(0);
+  await expect(page.locator(".note-row-title", { hasText: "Shopping" }).first()).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".note-row-title", { hasText: "Shopping" }).first()).toBeVisible();
 });

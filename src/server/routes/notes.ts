@@ -27,6 +27,7 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       cursor,
       limit: LIST_PAGE_SIZE,
       folder: folder ?? undefined,
+      preview: true,
     });
     return c.json(result);
   });

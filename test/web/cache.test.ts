@@ -75,6 +75,17 @@ describe("cache", () => {
     expect(await getCachedList()).toEqual(list);
   });
 
+  it("keeps card previews, but never a locked note's", async () => {
+    const base = { path: null, updatedAt: 1, updatedBy: "owner" };
+    await setCachedList([
+      { ...base, id: "a", title: "A", snippet: "Milk", preview: "- [ ] Milk", locked: false },
+      { ...base, id: "b", title: "B", snippet: "x", preview: "secret", locked: true },
+    ]);
+    const cached = await getCachedList();
+    expect(cached?.[0]?.preview).toBe("- [ ] Milk");
+    expect(cached?.[1]).toMatchObject({ snippet: "", preview: "" });
+  });
+
   it("stores envelope-only for locked notes and drops stale plain cached notes on list refresh", async () => {
     const env =
       '{"v":1,"kid":"kid-12345678","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA=="}';

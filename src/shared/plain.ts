@@ -34,3 +34,18 @@ export function plainLine(line: string): string {
 export function plainText(markdown: string): string {
   return markdown.split(/\r?\n/).map(plainLine).join(" ").replace(/\s+/g, " ").trim();
 }
+
+export const MAX_PREVIEW_LEN = 600;
+
+/** The raw markdown after a note's title line, newlines kept, for card previews in a grid. */
+export function bodyPreview(body: string): string {
+  const lines = body.split(/\r?\n/);
+  const titleIdx = lines.findIndex((l) => l.trim().length > 0);
+  if (titleIdx === -1) return "";
+  return lines
+    .slice(titleIdx + 1)
+    .join("\n")
+    .replace(/^\s*\n/, "")
+    .trimEnd()
+    .slice(0, MAX_PREVIEW_LEN);
+}

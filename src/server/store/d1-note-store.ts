@@ -1,5 +1,5 @@
 import type { LockWrap, LockWrapKind } from "../../shared/lock.js";
-import { plainText } from "../../shared/plain.js";
+import { bodyPreview, plainText } from "../../shared/plain.js";
 import { deriveTitle, makeSnippet } from "../title.js";
 import type {
   Note,
@@ -129,7 +129,7 @@ function rowToNote(row: NoteRow): Note {
   };
 }
 
-function rowToSummary(row: NoteRow, snippet?: string | null): NoteSummary {
+function rowToSummary(row: NoteRow, snippet?: string | null, preview = false): NoteSummary {
   const locked = row.locked !== null && row.locked !== undefined;
   // A locked note's stored body is its title; never echo it (or an FTS snippet) as a preview.
   const cleanSnippet = locked
@@ -144,6 +144,7 @@ function rowToSummary(row: NoteRow, snippet?: string | null): NoteSummary {
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
     snippet: cleanSnippet,
+    ...(preview ? { preview: locked ? "" : bodyPreview(row.body) } : {}),
     locked,
   };
 }
@@ -331,8 +332,9 @@ export class D1NoteStore implements NoteStore {
 
   async listNotes(
     userId: string,
-    opts: { q?: string; cursor?: string; limit: number; folder?: string },
+    opts: { q?: string; cursor?: string; limit: number; folder?: string; preview?: boolean },
   ): Promise<{ notes: NoteSummary[]; nextCursor: string | null }> {
+    const withPreview = opts.preview === true;
     const limit = Math.max(1, opts.limit);
     const ftsQuery = opts.q ? toFtsQuery(opts.q) : null;
     // The folder itself, or anything under "folder/". A plain prefix compare, so "%" and "_"
@@ -360,7 +362,7 @@ export class D1NoteStore implements NoteStore {
         const hasMore = results.length > limit;
         const page = hasMore ? results.slice(0, limit) : results;
         return {
-          notes: page.map((r) => rowToSummary(r, r.fts_snippet)),
+          notes: page.map((r) => rowToSummary(r, r.fts_snippet, withPreview)),
           nextCursor: hasMore ? encodeSearchCursor(offset + limit) : null,
         };
       } catch {
@@ -393,7 +395,7 @@ export class D1NoteStore implements NoteStore {
     const page = hasMore ? results.slice(0, limit) : results;
     const last = page[page.length - 1];
     return {
-      notes: page.map((r) => rowToSummary(r)),
+      notes: page.map((r) => rowToSummary(r, null, withPreview)),
       nextCursor: hasMore && last ? encodeListCursor(last.updated_at, last.id) : null,
     };
   }

@@ -23,7 +23,9 @@ export async function getCachedList(): Promise<NoteSummary[] | null> {
 
 export async function setCachedList(n: NoteSummary[]): Promise<void> {
   try {
-    const sanitized = n.map((s) => (s.locked && s.snippet ? { ...s, snippet: "" } : s));
+    const sanitized = n.map((s) =>
+      s.locked && (s.snippet || s.preview) ? { ...s, snippet: "", preview: "" } : s,
+    );
     await set(listKey, sanitized);
     const lockedIds = new Set(sanitized.filter((s) => s.locked).map((s) => s.id));
     if (lockedIds.size > 0) {

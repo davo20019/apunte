@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import type { RefObject } from "preact";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { NoteSummary } from "../../server/types.js";
 import { api, errorText } from "../api.js";
+import { cardSource, type PreviewLine, previewLines } from "../card-preview.js";
 import { folderName, parentFolder, pathBelow } from "../folders.js";
 import { IconClear, IconLock, IconSearch, IconSparkle } from "../icons.js";
 import { dismissInstallTip, install, installWay, showInstallTip } from "../install.js";
+import { listLayout } from "../layout.js";
 import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
 import { listHref, navigate } from "../router.js";
 import { BackButton, HeaderActions, Segments } from "./HomeHeader.js";
@@ -143,6 +146,188 @@ function formatRelativeTime(ts: number): string {
     : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+/** The note links on screen, in list order (a grid places them in columns). */
+function noteLinks(root: HTMLElement | null): HTMLAnchorElement[] {
+  return Array.from(root?.querySelectorAll<HTMLAnchorElement>("a[data-i]") ?? []).sort(
+    (a, b) => Number(a.dataset.i) - Number(b.dataset.i),
+  );
+}
+
+function openNote(id: string) {
+  return (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    navigate(`/n/${id}`);
+  };
+}
+
+function LockMark() {
+  return (
+    <span class="lock-mark" role="img" aria-label="Locked" title="Locked">
+      <IconLock size={13} />
+    </span>
+  );
+}
+
+function AgentMark() {
+  return (
+    <span
+      class="agent-mark"
+      role="img"
+      title="Last edited by an agent"
+      aria-label="Edited by an agent"
+    >
+      <IconSparkle />
+    </span>
+  );
+}
+
+const CARD_MIN = 220;
+const CARD_GAP = 10;
+
+/** Two columns on a phone, then as many ~220px columns as fit. */
+export function gridColumns(width: number): number {
+  if (width <= 600) return 2;
+  return Math.max(2, Math.floor((width + CARD_GAP) / (CARD_MIN + CARD_GAP)));
+}
+
+function PreviewRow({ line }: { line: PreviewLine }) {
+  if (line.kind === "task") {
+    return (
+      <div
+        class={line.done ? "pl pl-task pl-done" : "pl pl-task"}
+        data-indent={line.indent || undefined}
+      >
+        <span class="pl-box" aria-hidden="true" />
+        <span class="pl-text">{line.text}</span>
+      </div>
+    );
+  }
+  if (line.kind === "bullet") {
+    return (
+      <div class="pl pl-bullet" data-indent={line.indent || undefined}>
+        <span class="pl-marker" aria-hidden="true">
+          {line.marker}
+        </span>
+        <span class="pl-text">{line.text}</span>
+      </div>
+    );
+  }
+  return <div class={line.kind === "heading" ? "pl pl-heading" : "pl"}>{line.text}</div>;
+}
+
+interface NoteGridProps {
+  notes: NoteSummary[];
+  folder: string | null;
+  activeId: string | null;
+  hasMore: boolean;
+  gridRef: RefObject<HTMLElement | null>;
+  sentinelRef: RefObject<HTMLDivElement | null>;
+  onKeyDown: (e: KeyboardEvent) => void;
+}
+
+/** The notes as cards in balanced columns, newest first along the top. */
+function NoteGrid({
+  notes,
+  folder,
+  activeId,
+  hasMore,
+  gridRef,
+  sentinelRef,
+  onKeyDown,
+}: NoteGridProps) {
+  const [cols, setCols] = useState(2);
+
+  useLayoutEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const measure = () => setCols(gridColumns(el.clientWidth));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [gridRef]);
+
+  // Fade the bottom of a preview that was cut short, by lines left out or by wrapping.
+  useLayoutEffect(() => {
+    for (const body of gridRef.current?.querySelectorAll<HTMLElement>(".note-card-body") ?? []) {
+      body.classList.toggle(
+        "clipped",
+        body.dataset.more !== undefined || body.scrollHeight > body.clientHeight + 1,
+      );
+    }
+  });
+
+  // Arrow keys move through the cards in list order, as in the rows.
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    el.addEventListener("keydown", onKeyDown);
+    return () => el.removeEventListener("keydown", onKeyDown);
+  }, [gridRef, onKeyDown]);
+
+  const cards = useMemo(() => notes.map((note) => previewLines(cardSource(note))), [notes]);
+
+  // Each card goes to the shortest column so far, by a rough height in lines.
+  const columns: number[][] = Array.from({ length: cols }, () => []);
+  const heights = new Array<number>(cols).fill(0);
+  cards.forEach((card, i) => {
+    let shortest = 0;
+    for (let c = 1; c < cols; c++) if ((heights[c] ?? 0) < (heights[shortest] ?? 0)) shortest = c;
+    columns[shortest]?.push(i);
+    const title = notes[i]?.title ?? "";
+    heights[shortest] =
+      (heights[shortest] ?? 0) + 3 + (title.length > 22 ? 1 : 0) + card.lines.length;
+  });
+
+  return (
+    <div ref={gridRef as RefObject<HTMLDivElement>} class="note-grid">
+      <div class="card-cols">
+        {columns.map((col, c) => (
+          <ul class="card-col" key={c}>
+            {col.map((i) => {
+              const note = notes[i];
+              const card = cards[i];
+              if (!note || !card) return null;
+              const path = pathBelow(note.path, folder);
+              return (
+                <li key={note.id}>
+                  <a
+                    class="note-card"
+                    href={`/n/${note.id}`}
+                    data-i={i}
+                    aria-current={activeId === note.id ? "page" : undefined}
+                    onClick={openNote(note.id)}
+                  >
+                    <div class="note-card-title">
+                      {note.locked && <LockMark />}
+                      {note.title}
+                    </div>
+                    {card.lines.length > 0 && (
+                      <div class="note-card-body" data-more={card.more || undefined}>
+                        {card.lines.map((line, n) => (
+                          <PreviewRow key={n} line={line} />
+                        ))}
+                      </div>
+                    )}
+                    <div class="note-card-meta">
+                      <span class="note-card-path">{path}</span>
+                      {note.updatedBy !== "owner" && <AgentMark />}
+                      <span>{formatRelativeTime(note.updatedAt)}</span>
+                    </div>
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        ))}
+      </div>
+      {hasMore && <div ref={sentinelRef} class="load-more-sentinel" />}
+    </div>
+  );
+}
+
 /** Set by the Folders screen's search field: focus search when the list shows. */
 export const focusSearchNext = { value: false };
 
@@ -159,7 +344,8 @@ export function List({
 }: ListProps) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLElement>(null);
+  const grid = listLayout.value === "grid";
 
   useEffect(() => {
     if (!focusSearchNext.value) return;
@@ -180,7 +366,8 @@ export function List({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasMore, onLoadMore]);
+    // Re-observed when the layout or the page changes: the sentinel moves, or is still in view.
+  }, [hasMore, onLoadMore, grid, notes.length]);
 
   // Global keyboard shortcuts: Cmd/Ctrl+K or "/" focuses search; Alt+N creates a new note.
   useEffect(() => {
@@ -216,16 +403,13 @@ export function List({
       }
     } else if (e.key === "ArrowDown" && notes.length > 0) {
       e.preventDefault();
-      const firstLink = listRef.current?.querySelector<HTMLAnchorElement>(".note-row");
-      firstLink?.focus();
+      noteLinks(listRef.current)[0]?.focus();
     }
   }
 
   function handleListKeyDown(e: KeyboardEvent) {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const rows = Array.from(
-      listRef.current?.querySelectorAll<HTMLAnchorElement>(".note-row") ?? [],
-    );
+    const rows = noteLinks(listRef.current);
     const idx = rows.indexOf(document.activeElement as HTMLAnchorElement);
     if (idx < 0) return;
     e.preventDefault();
@@ -239,13 +423,13 @@ export function List({
   }
 
   return (
-    <aside class="pane-list" aria-label="Apuntes">
+    <aside class="pane-list" aria-label="Apuntes" data-layout={grid ? "grid" : "list"}>
       <header class="topbar topbar-list">
         {folder ? (
           <>
             <div class="list-header-row">
               <BackButton label={parentLabel(folder)} href={parentHref(folder)} />
-              <HeaderActions lapsed={lapsed} />
+              <HeaderActions lapsed={lapsed} layout />
             </div>
             <h1 class="list-heading list-heading-large" title={folder}>
               {folderName(folder)}
@@ -255,7 +439,7 @@ export function List({
           <>
             <div class="list-header-row">
               <h1 class="list-heading">Apuntes</h1>
-              <HeaderActions lapsed={lapsed} />
+              <HeaderActions lapsed={lapsed} layout />
             </div>
             <Segments value="all" />
           </>
@@ -305,9 +489,23 @@ export function List({
                 ? "No notes in this folder."
                 : "No notes yet."}
         </div>
+      ) : grid ? (
+        <NoteGrid
+          notes={notes}
+          folder={folder}
+          activeId={activeId}
+          hasMore={hasMore}
+          gridRef={listRef}
+          sentinelRef={sentinelRef}
+          onKeyDown={handleListKeyDown}
+        />
       ) : (
-        <ul ref={listRef} class="note-list" onKeyDown={handleListKeyDown}>
-          {notes.map((note) => {
+        <ul
+          ref={listRef as RefObject<HTMLUListElement>}
+          class="note-list"
+          onKeyDown={handleListKeyDown}
+        >
+          {notes.map((note, i) => {
             const isAgent = note.updatedBy !== "owner";
             const path = pathBelow(note.path, folder);
             return (
@@ -315,33 +513,17 @@ export function List({
                 <a
                   class="note-row"
                   href={`/n/${note.id}`}
+                  data-i={i}
                   aria-current={activeId === note.id ? "page" : undefined}
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                    e.preventDefault();
-                    navigate(`/n/${note.id}`);
-                  }}
+                  onClick={openNote(note.id)}
                 >
                   <div class="note-row-top">
                     <span class="note-row-title">
-                      {note.locked && (
-                        <span class="lock-mark" role="img" aria-label="Locked" title="Locked">
-                          <IconLock size={13} />
-                        </span>
-                      )}
+                      {note.locked && <LockMark />}
                       {note.title}
                     </span>
                     <span class="note-row-meta">
-                      {isAgent && (
-                        <span
-                          class="agent-mark"
-                          role="img"
-                          title="Last edited by an agent"
-                          aria-label="Edited by an agent"
-                        >
-                          <IconSparkle />
-                        </span>
-                      )}
+                      {isAgent && <AgentMark />}
                       <span>{formatRelativeTime(note.updatedAt)}</span>
                     </span>
                   </div>

@@ -1,10 +1,29 @@
 import type { ComponentChildren } from "preact";
-import { IconBack, IconPlus, IconSettings, IconUnlock } from "../icons.js";
+import { IconBack, IconGrid, IconPlus, IconRows, IconSettings, IconUnlock } from "../icons.js";
+import { listLayout, setListLayout } from "../layout.js";
 import { lockNow, lockUnlocked } from "../lock-session.js";
 import { navigate, type Segment } from "../router.js";
 
-/** Settings, Lock (when unlocked), and +, on the right of every list header. */
-export function HeaderActions({ lapsed }: { lapsed?: boolean }) {
+/** Switches the notes list between rows and a grid of cards. */
+function LayoutToggle() {
+  const grid = listLayout.value === "grid";
+  const label = grid ? "Show as list" : "Show as grid";
+  return (
+    <button
+      type="button"
+      class="icon-btn"
+      aria-label={label}
+      aria-pressed={grid}
+      title={label}
+      onClick={() => setListLayout(grid ? "list" : "grid")}
+    >
+      {grid ? <IconRows /> : <IconGrid />}
+    </button>
+  );
+}
+
+/** Lock (when unlocked), the layout toggle (notes lists), Settings and +, on the right of every list header. */
+export function HeaderActions({ lapsed, layout }: { lapsed?: boolean; layout?: boolean }) {
   return (
     <div class="list-header-actions">
       {lockUnlocked.value && (
@@ -18,6 +37,7 @@ export function HeaderActions({ lapsed }: { lapsed?: boolean }) {
           <IconUnlock size={19} />
         </button>
       )}
+      {layout && <LayoutToggle />}
       <button
         type="button"
         class="icon-btn"

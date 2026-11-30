@@ -285,4 +285,55 @@ describe("notes API", () => {
     expect(tokenWrite.status).toBe(409);
     expect(await tokenWrite.json()).toEqual({ error: "locked" });
   });
+
+  it("gives list and search summaries a card preview, empty when locked, and keeps it off trash", async () => {
+    const { app, deps, userId, cookie } = await testApp();
+    const session = { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" };
+    const put = (id: string, body: unknown) =>
+      app.request(`${ORIGIN}/api/notes/${id}`, {
+        method: "PUT",
+        headers: session,
+        body: JSON.stringify(body),
+      });
+    const long = "word ".repeat(200);
+    await put(ID1, {
+      body: "# Groceries\n\n- [ ] milk\n- [x] **bread**\n\nfor sunday",
+      version: 0,
+    });
+    await put(ID2, { body: `Long\n${long}`, version: 0 });
+    const kid = newKid();
+    await deps.notes.setupLock(userId, storeWraps(userId, kid, deps.now()));
+    await put(ID3, { title: "Secret milk", locked: envelope(kid), version: 0 });
+
+    const get = async (q = "") =>
+      (
+        (await (
+          await app.request(`${ORIGIN}/api/notes${q}`, { headers: { Cookie: cookie } })
+        ).json()) as { notes: NoteSummary[] }
+      ).notes;
+    const byId = Object.fromEntries((await get()).map((n) => [n.id, n]));
+    expect(byId[ID1]?.preview).toBe("- [ ] milk\n- [x] **bread**\n\nfor sunday");
+    expect(byId[ID1]?.snippet).toBe("milk bread for sunday");
+    expect(byId[ID2]?.preview).toBe(long.trimEnd().slice(0, 600));
+    expect(byId[ID2]?.preview?.length).toBe(600);
+    expect(byId[ID3]).toMatchObject({ locked: true, snippet: "", preview: "" });
+
+    // Search uses the note's body, not the search snippet, so cards look the same.
+    const found = await get("?q=milk");
+    expect(Object.fromEntries(found.map((n) => [n.id, n.preview]))).toEqual({
+      [ID1]: "- [ ] milk\n- [x] **bread**\n\nfor sunday",
+      [ID3]: "",
+    });
+    expect(found.find((n) => n.id === ID1)?.preview).toBe(byId[ID1]?.preview);
+
+    // Recently deleted and the store's own default leave it out.
+    await app.request(`${ORIGIN}/api/notes/${ID1}`, { method: "DELETE", headers: session });
+    const trash = (await (
+      await app.request(`${ORIGIN}/api/trash`, { headers: { Cookie: cookie } })
+    ).json()) as { notes: NoteSummary[] };
+    expect(trash.notes[0]?.id).toBe(ID1);
+    expect(trash.notes[0]).not.toHaveProperty("preview");
+    const plain = await deps.notes.listNotes(userId, { limit: 50 });
+    expect(plain.notes.every((n) => !("preview" in n))).toBe(true);
+  });
 });

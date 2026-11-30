@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, NoteSummary } from "../server/types.js";
+import { bodyPreview } from "../shared/plain.js";
 import { api, type MeAccount, type MeResponse } from "./api.js";
 import { getCachedList, setCachedList } from "./cache.js";
 import { clearDraft, markStarted, saveDraft } from "./drafts.js";
@@ -72,6 +73,7 @@ function noteToSummary(note: Note): NoteSummary {
     updatedAt: note.updatedAt,
     updatedBy: note.updatedBy,
     snippet,
+    preview: locked ? "" : bodyPreview(note.body),
     locked,
   };
 }

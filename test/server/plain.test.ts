@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeSnippet } from "../../src/server/title.js";
-import { plainLine, plainText } from "../../src/shared/plain.js";
+import { bodyPreview, plainLine, plainText } from "../../src/shared/plain.js";
 
 describe("plain text previews", () => {
   it("drops markdown marks and keeps the words", () => {
@@ -28,5 +28,14 @@ describe("plain text previews", () => {
       "SAInt specifics (show you did your homework)",
     );
     expect(plainText("a\n\n|---|---|\n| x | y |")).toBe("a x y");
+  });
+});
+
+describe("bodyPreview", () => {
+  it("keeps the raw markdown after the title line, with its newlines", () => {
+    expect(bodyPreview("\n# Title\n\n\n  - [ ] a\r\n- b\n\n")).toBe("  - [ ] a\n- b");
+    expect(bodyPreview("Only a title")).toBe("");
+    expect(bodyPreview("")).toBe("");
+    expect(bodyPreview(`T\n${"x".repeat(700)}`)).toHaveLength(600);
   });
 });

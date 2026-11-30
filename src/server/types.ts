@@ -28,6 +28,8 @@ export interface NoteSummary {
   updatedAt: number;
   updatedBy: string;
   snippet: string;
+  /** The notes list only: raw markdown after the title line, up to 600 chars. Empty when locked. */
+  preview?: string;
   locked: boolean;
 }
 
