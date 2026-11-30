@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, TrashedNote } from "../../server/types.js";
 import { ApiError, api, errorCode, errorText } from "../api.js";
 import { dropCachedNote, setCachedNote } from "../cache.js";
-import { IconBack, IconMark } from "../icons.js";
+import { IconBack, IconLock, IconMark } from "../icons.js";
+import { decryptNoteForSession, lockUnlocked, lockVersion } from "../lock-session.js";
 import { renderSafeMarkdown } from "../markdown.js";
 import { navigate } from "../router.js";
 import { daysLeft } from "../trash.js";
@@ -161,17 +162,24 @@ export function Trash({ id, lapsed, onRestored }: TrashProps) {
                     onClick={(e) => open(e, href)}
                   >
                     <div class="note-row-top">
-                      <span class="note-row-title">{note.title}</span>
+                      <span class="note-row-title">
+                        {note.locked && (
+                          <span class="lock-mark" role="img" aria-label="Locked" title="Locked">
+                            <IconLock size={13} />
+                          </span>
+                        )}
+                        {note.title}
+                      </span>
                       <span class="note-row-meta">{daysLeft(note.deletedAt, now)}</span>
                     </div>
                     <div class="note-row-sub">
                       {note.path ? (
                         <>
                           <span class="note-row-path">{note.path}</span>
-                          {note.snippet ? ` · ${note.snippet}` : ""}
+                          {!note.locked && note.snippet ? ` · ${note.snippet}` : ""}
                         </>
                       ) : (
-                        note.snippet || " "
+                        (!note.locked && note.snippet) || "\u00A0"
                       )}
                     </div>
                   </a>
@@ -225,6 +233,8 @@ function deletedLine(deletedAt: number): string {
   return `Deleted · ${left === "Today" ? "erased today" : left}`;
 }
 
+type UnlockPanelView = typeof import("./LockDialogs.js").UnlockPanel;
+
 function DeletedNote({
   id,
   lapsed,
@@ -239,21 +249,28 @@ function DeletedNote({
   const [note, setNote] = useState<Note | null>(null);
   const [missing, setMissing] = useState(false);
   const [html, setHtml] = useState("");
+  const [decryptError, setDecryptError] = useState<string | null>(null);
+  const [UnlockView, setUnlockView] = useState<UnlockPanelView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [planEnded, setPlanEnded] = useState(false);
   const articleRef = useRef<HTMLElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
+  const unlocked = lockUnlocked.value;
+  const lv = lockVersion.value;
+
   useEffect(() => {
     let cancelled = false;
+    setNote(null);
+    setHtml("");
+    setDecryptError(null);
+    setMissing(false);
     void api
       .trashNote(id)
-      .then(async (n) => {
-        const rendered = await renderSafeMarkdown(n.body, { tasks: false });
+      .then((n) => {
         if (cancelled) return;
         setNote(n);
-        setHtml(rendered);
       })
       .catch((err) => {
         if (!cancelled && err instanceof ApiError && err.status === 404) setMissing(true);
@@ -262,6 +279,45 @@ function DeletedNote({
       cancelled = true;
     };
   }, [id]);
+
+  // Render plain notes immediately; for locked notes, gate decryption behind lockUnlocked.
+  useEffect(() => {
+    let cancelled = false;
+    if (!note) return;
+    if (note.locked !== null) {
+      if (!unlocked) {
+        setHtml("");
+        setDecryptError(null);
+        if (!UnlockView) {
+          void import("./LockDialogs.js").then((m) => setUnlockView(() => m.UnlockPanel));
+        }
+        return;
+      }
+      void decryptNoteForSession(note.locked, note.id)
+        .then((plain) => renderSafeMarkdown(plain, { tasks: false }))
+        .then((rendered) => {
+          if (!cancelled) {
+            setDecryptError(null);
+            setHtml(rendered);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setHtml("");
+            setDecryptError("Could not decrypt this note.");
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+    void renderSafeMarkdown(note.body, { tasks: false }).then((rendered) => {
+      if (!cancelled) setHtml(rendered);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [note, unlocked, lv, UnlockView]);
 
   // Links to other notes open them; nothing here can change this one.
   useEffect(() => {
@@ -359,6 +415,14 @@ function DeletedNote({
       <div class="editor-wrap">
         {missing ? (
           <div class="detail-empty">This note is no longer in Recently deleted.</div>
+        ) : note?.locked && !unlocked ? (
+          UnlockView ? (
+            <UnlockView title={note.title} />
+          ) : (
+            <div class="detail-empty">Locked note</div>
+          )
+        ) : decryptError ? (
+          <div class="detail-empty">{decryptError}</div>
         ) : (
           <article
             ref={articleRef}

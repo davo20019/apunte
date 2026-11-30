@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Note, NoteSummary } from "../server/types.js";
 import { api, type MeAccount, type MeResponse } from "./api.js";
 import { getCachedList, setCachedList } from "./cache.js";
-import { markStarted, saveDraft } from "./drafts.js";
+import { clearDraft, markStarted, saveDraft } from "./drafts.js";
 import { inFolder, setNewNoteFolder } from "./folders.js";
 import { IconMark, IconPlus } from "./icons.js";
+import { clearLockSession, initLockLifecycle, refreshLockState } from "./lock-session.js";
 import { passkeyOffer } from "./passkey.js";
 import { listFolder, listHref, navigate, type Route, route } from "./router.js";
 import { resumeDrafts } from "./saver.js";
@@ -52,10 +53,11 @@ function isHostedScreen(screen: Route["screen"]): boolean {
 }
 
 function noteToSummary(note: Note): NoteSummary {
-  const lines = note.body.split(/\r?\n/);
+  const locked = note.locked !== null;
+  const lines = locked ? [] : note.body.split(/\r?\n/);
   const titleIdx = lines.findIndex((l) => l.trim().length > 0);
   const snippet =
-    titleIdx === -1
+    locked || titleIdx === -1
       ? ""
       : lines
           .slice(titleIdx + 1)
@@ -70,6 +72,7 @@ function noteToSummary(note: Note): NoteSummary {
     updatedAt: note.updatedAt,
     updatedBy: note.updatedBy,
     snippet,
+    locked,
   };
 }
 
@@ -109,7 +112,7 @@ export function App() {
   const queryRef = useRef(query);
   queryRef.current = query;
 
-  const fetchList = useCallback(async (q: string) => {
+  const fetchList = useCallback(async (q: string): Promise<NoteSummary[]> => {
     const seq = ++listSeqRef.current;
     const inside = folderRef.current;
     setLoadingList(true);
@@ -121,27 +124,38 @@ export function App() {
         undefined,
         trimmed ? undefined : (inside ?? undefined),
       );
-      if (seq !== listSeqRef.current) return;
+      if (seq !== listSeqRef.current) return [];
       shownRef.current++;
+      // Purge any stale local drafts for notes locked elsewhere.
+      for (const summary of res.notes) {
+        if (summary.locked) clearDraft(summary.id);
+      }
       setNotes(res.notes);
       setNextCursor(res.nextCursor);
       if (!trimmed && !inside) {
         void setCachedList(res.notes);
       }
+      return res.notes;
     } catch {
       // Keep cached list visible if offline.
+      return [];
     } finally {
       if (seq === listSeqRef.current) setLoadingList(false);
     }
   }, []);
 
   const refreshAfterAuth = useCallback(async () => {
-    await fetchList("");
+    const [summaries] = await Promise.all([fetchList(""), refreshLockState()]);
+    const lockedIds = new Set(summaries.filter((n) => n.locked).map((n) => n.id));
     const cur = route.value;
     const openId = cur.screen === "editor" ? cur.id : null;
-    await resumeDrafts(api.put, () => crypto.randomUUID(), undefined, openId);
+    await resumeDrafts(api.put, () => crypto.randomUUID(), undefined, openId, lockedIds);
     await fetchList("");
   }, [fetchList]);
+
+  useEffect(() => {
+    initLockLifecycle();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -460,7 +474,9 @@ export function App() {
       ) : current.screen === "settings" ? (
         <Settings
           account={auth.hosted ? auth.account : undefined}
+          onLockReset={() => void fetchList("")}
           onSignedOut={() => {
+            void clearLockSession({ broadcast: true });
             setAuth((a) => ({
               ...a,
               checked: true,

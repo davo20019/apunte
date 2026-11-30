@@ -1733,3 +1733,164 @@ dialog[open]::backdrop {
   font: inherit;
   cursor: pointer;
 }
+
+/* Prevent page scroll behind modal dialogs (modern-web-guidance: dialog). */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Locked notes */
+.lock-mark {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 5px;
+  color: var(--muted);
+  vertical-align: -1px;
+}
+
+.lock-dialog {
+  max-width: min(440px, calc(100vw - 32px));
+}
+
+.lock-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  max-width: 360px;
+  margin: 0 auto;
+  padding: 40px 20px;
+  flex: 1;
+}
+
+dialog .lock-gate {
+  padding: 12px 0 0;
+  text-align: left;
+  align-items: stretch;
+}
+
+dialog .lock-gate-icon,
+dialog .lock-gate-sub {
+  display: none;
+}
+
+.lock-gate-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.lock-gate-title {
+  margin: 4px 0 0;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.lock-gate-sub {
+  margin: 0 0 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.lock-gate-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+.lock-gate-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.lock-gate-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.recovery-box {
+  margin: 12px 0 16px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.recovery-code {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  line-height: 1.6;
+  word-break: break-word;
+  letter-spacing: 0.04em;
+  user-select: all;
+}
+
+.recovery-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.recovery-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.lock-passkey-row {
+  margin: 8px 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.lock-hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.lock-warn {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.lock-export-opt {
+  justify-content: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.auth-note {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}

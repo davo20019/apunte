@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { NoteSummary } from "../../server/types.js";
 import { api, errorText } from "../api.js";
 import { folderName, parentFolder, pathBelow } from "../folders.js";
-import { IconClear, IconSearch, IconSparkle } from "../icons.js";
+import { IconClear, IconLock, IconSearch, IconSparkle } from "../icons.js";
 import { dismissInstallTip, install, installWay, showInstallTip } from "../install.js";
 import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
 import { listHref, navigate } from "../router.js";
@@ -323,7 +323,14 @@ export function List({
                   }}
                 >
                   <div class="note-row-top">
-                    <span class="note-row-title">{note.title}</span>
+                    <span class="note-row-title">
+                      {note.locked && (
+                        <span class="lock-mark" role="img" aria-label="Locked" title="Locked">
+                          <IconLock size={13} />
+                        </span>
+                      )}
+                      {note.title}
+                    </span>
                     <span class="note-row-meta">
                       {isAgent && (
                         <span
@@ -342,10 +349,10 @@ export function List({
                     {path ? (
                       <>
                         <span class="note-row-path">{path}</span>
-                        {note.snippet ? ` · ${note.snippet}` : ""}
+                        {!note.locked && note.snippet ? ` · ${note.snippet}` : ""}
                       </>
                     ) : (
-                      note.snippet || "\u00A0"
+                      (!note.locked && note.snippet) || "\u00A0"
                     )}
                   </div>
                 </a>

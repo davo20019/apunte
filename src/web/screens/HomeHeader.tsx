@@ -1,11 +1,23 @@
 import type { ComponentChildren } from "preact";
-import { IconBack, IconPlus, IconSettings } from "../icons.js";
+import { IconBack, IconPlus, IconSettings, IconUnlock } from "../icons.js";
+import { lockNow, lockUnlocked } from "../lock-session.js";
 import { navigate, type Segment } from "../router.js";
 
-/** Settings and +, on the right of every list header. */
+/** Settings, Lock (when unlocked), and +, on the right of every list header. */
 export function HeaderActions({ lapsed }: { lapsed?: boolean }) {
   return (
     <div class="list-header-actions">
+      {lockUnlocked.value && (
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Lock notes"
+          title="Lock notes"
+          onClick={() => void lockNow({ broadcast: true })}
+        >
+          <IconUnlock size={19} />
+        </button>
+      )}
       <button
         type="button"
         class="icon-btn"

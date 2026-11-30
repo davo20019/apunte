@@ -7,14 +7,25 @@ import { clearCache } from "../cache.js";
 import { clearAllDrafts } from "../drafts.js";
 import { IconBack, IconDownload, IconPlus } from "../icons.js";
 import { install, installWay } from "../install.js";
+import {
+  clearLockSession,
+  lockMeta,
+  lockNow,
+  lockUnlocked,
+  refreshLockState,
+} from "../lock-session.js";
 import { addPasskey } from "../passkey.js";
 import { navigate } from "../router.js";
 import { RenewBanner } from "./List.js";
+
+type LockDialogsModule = typeof import("./LockDialogs.js");
+type LockModal = null | "setup" | "unlock" | "password" | "recovery" | "passkey" | "reset";
 
 interface SettingsProps {
   /** The hosted account; absent when self-hosting, which hides everything hosted. */
   account?: MeAccount;
   onSignedOut: () => void;
+  onLockReset?: () => void;
 }
 
 function formatBytes(n: number): string {
@@ -39,8 +50,9 @@ function formatDate(ts: number | null): string {
   });
 }
 
-export function Settings({ account, onSignedOut }: SettingsProps) {
+export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
   const paid = account?.plan === "paid";
+  const lapsed = account?.state === "lapsed";
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
@@ -55,10 +67,27 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [includeLockedPlaintext, setIncludeLockedPlaintext] = useState(false);
+  const [lockModal, setLockModal] = useState<LockModal>(null);
+  const [lockUi, setLockUi] = useState<LockDialogsModule | null>(null);
+  const [lockNotice, setLockNotice] = useState<string | null>(null);
   useBusyGuard(exporting !== null);
 
+  function openLockModal(next: Exclude<LockModal, null>) {
+    setError(null);
+    setLockNotice(null);
+    setLockModal(next);
+    if (!lockUi) {
+      void import("./LockDialogs.js").then((m) => setLockUi(m));
+    }
+  }
+
   async function refresh() {
-    const [pks, toks] = await Promise.all([api.listPasskeys(), api.listTokens()]);
+    const [pks, toks] = await Promise.all([
+      api.listPasskeys(),
+      api.listTokens(),
+      refreshLockState(),
+    ]);
     setPasskeys(pks);
     setTokens(toks);
   }
@@ -145,11 +174,23 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
     setError(null);
     try {
       await api.logout();
+      await clearLockSession({ broadcast: true });
       await clearCache();
       clearAllDrafts();
       onSignedOut();
     } catch {
       setError("Could not sign out. Check your connection and try again.");
+    }
+  }
+
+  async function handleRemoveLockWrap(id: string) {
+    setError(null);
+    setLockNotice(null);
+    try {
+      await api.deleteLockWrap(id);
+      await refreshLockState();
+    } catch (err) {
+      setError(errorText(err, "Could not remove passkey unlock."));
     }
   }
 
@@ -160,7 +201,9 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
     setExporting({ done: 0, total: 0 });
     try {
       const { downloadExport } = await import("../export/run.js");
-      const { skipped } = await downloadExport(setExporting);
+      const { skipped } = await downloadExport(setExporting, {
+        includeLockedPlaintext: lockUnlocked.value && includeLockedPlaintext,
+      });
       if (skipped > 0) {
         setExportNote(
           skipped === 1
@@ -200,6 +243,7 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
         optionsJSON: options as PublicKeyCredentialRequestOptionsJSON,
       });
       await api.deleteAccount({ challengeId, response });
+      await clearLockSession({ broadcast: true, clearHint: true });
       await clearCache();
       clearAllDrafts();
       onSignedOut();
@@ -291,6 +335,122 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
               >
                 <span>Add passkey</span>
                 <IconPlus size={18} />
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section class="settings-group" aria-labelledby="sec-locked">
+          <h2 id="sec-locked" class="settings-group-label">
+            Locked notes
+          </h2>
+          <div class="settings-card">
+            {lockNotice && (
+              <div class="settings-row">
+                <div class="settings-row-meta" role="status">
+                  {lockNotice}
+                </div>
+              </div>
+            )}
+            {lockMeta.value?.kid ? (
+              <>
+                <div class="settings-row">
+                  <div>
+                    <div class="settings-row-title">
+                      {lockUnlocked.value ? "Unlocked" : "Locked"}
+                    </div>
+                    <div class="settings-row-meta">
+                      {lockMeta.value.lockedCount === 0
+                        ? "No locked notes yet"
+                        : lockMeta.value.lockedCount === 1
+                          ? "1 locked note"
+                          : `${lockMeta.value.lockedCount} locked notes`}
+                    </div>
+                  </div>
+                  {lockUnlocked.value ? (
+                    <button
+                      type="button"
+                      class="btn"
+                      onClick={() => void lockNow({ broadcast: true })}
+                    >
+                      Lock now
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      class="btn primary"
+                      onClick={() => openLockModal("unlock")}
+                    >
+                      Unlock
+                    </button>
+                  )}
+                </div>
+                {lockMeta.value.wraps
+                  .filter((w) => w.kind === "passkey")
+                  .map((w) => {
+                    const matched = passkeys.find((pk) => pk.id === w.credentialId);
+                    return (
+                      <div class="settings-row" key={w.id}>
+                        <div>
+                          <div class="settings-row-title">
+                            {matched ? matched.name : "Passkey"} · unlock
+                          </div>
+                          <div class="settings-row-meta">Added {formatDate(w.createdAt)}</div>
+                        </div>
+                        <button
+                          type="button"
+                          class="btn text-danger"
+                          onClick={() => void handleRemoveLockWrap(w.id)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    );
+                  })}
+                {passkeys.length > 0 && (
+                  <button
+                    type="button"
+                    class="settings-action-row"
+                    onClick={() => openLockModal("passkey")}
+                  >
+                    <span>Add passkey unlock</span>
+                    <IconPlus size={18} />
+                  </button>
+                )}
+                {!lapsed && (
+                  <>
+                    <button
+                      type="button"
+                      class="settings-action-row"
+                      onClick={() => openLockModal("password")}
+                    >
+                      <span>Change lock password</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="settings-action-row"
+                      onClick={() => openLockModal("recovery")}
+                    >
+                      <span>Regenerate recovery code</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  class="settings-action-row danger"
+                  onClick={() => openLockModal("reset")}
+                >
+                  <span>Reset locked notes</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                class="settings-action-row"
+                disabled={lapsed}
+                onClick={() => openLockModal("setup")}
+              >
+                <span>Set up locked notes</span>
               </button>
             )}
           </div>
@@ -468,6 +628,16 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
               </span>
               <IconDownload />
             </button>
+            {lockUnlocked.value && (lockMeta.value?.lockedCount ?? 0) > 0 && (
+              <label class="settings-row lock-export-opt">
+                <input
+                  type="checkbox"
+                  checked={includeLockedPlaintext}
+                  onChange={(e) => setIncludeLockedPlaintext(e.currentTarget.checked)}
+                />
+                <span>Include locked notes as plain text</span>
+              </label>
+            )}
             {exportNote && (
               <div class="settings-row">
                 <div class="settings-row-meta">{exportNote}</div>
@@ -516,6 +686,50 @@ export function Settings({ account, onSignedOut }: SettingsProps) {
             </button>
           </form>
         </dialog>
+      )}
+      {lockUi && lockModal === "setup" && (
+        <lockUi.LockSetupDialog
+          onDone={() => {
+            setLockModal(null);
+            setLockNotice("Locked notes are ready.");
+          }}
+          onCancel={() => setLockModal(null)}
+          onAlreadySetup={() => setLockModal("unlock")}
+        />
+      )}
+      {lockUi && lockModal === "unlock" && (
+        <lockUi.UnlockDialog
+          onUnlocked={() => setLockModal(null)}
+          onCancel={() => setLockModal(null)}
+        />
+      )}
+      {lockUi &&
+        (lockModal === "password" || lockModal === "recovery" || lockModal === "passkey") && (
+          <lockUi.ReauthWrapDialog
+            action={lockModal}
+            onDone={() => {
+              setLockModal(null);
+              setLockNotice(
+                lockModal === "password"
+                  ? "Lock password updated."
+                  : lockModal === "recovery"
+                    ? "Recovery code replaced."
+                    : "Passkey unlock enabled.",
+              );
+            }}
+            onCancel={() => setLockModal(null)}
+          />
+        )}
+      {lockUi && lockModal === "reset" && (
+        <lockUi.ResetLockDialog
+          lockedCount={lockMeta.value?.lockedCount ?? 0}
+          onDone={() => {
+            setLockModal(null);
+            setLockNotice("Locked notes were reset.");
+            onLockReset?.();
+          }}
+          onCancel={() => setLockModal(null)}
+        />
       )}
     </main>
   );
