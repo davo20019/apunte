@@ -150,6 +150,12 @@ export function caretTop(ta: HTMLTextAreaElement, pos: number): number {
   const style = getComputedStyle(ta);
   const mirror = document.createElement("div");
   for (const key of MIRRORED) mirror.style[key] = style[key];
+  // Match the textarea's inner wrapping width when a classic scrollbar takes space inside it.
+  if (ta.clientWidth > 0) {
+    const borders =
+      (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+    mirror.style.width = `${ta.clientWidth + borders}px`;
+  }
   mirror.style.position = "absolute";
   mirror.style.visibility = "hidden";
   mirror.style.whiteSpace = "pre-wrap";

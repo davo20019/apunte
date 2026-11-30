@@ -654,4 +654,59 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.getByRole("button", { name: "Back to settings" }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+
+  // 21. On wide screens, detail scrollbars sit on the pane edge and side margins scroll.
+  await page.setViewportSize({ width: 1440, height: 520 });
+  const detailBox = await page.locator(".pane-detail").boundingBox();
+  const settingsBox = await page.locator(".settings-screen").boundingBox();
+  if (!detailBox || !settingsBox) throw new Error("missing settings layout boxes");
+  expect(Math.round(settingsBox.x + settingsBox.width)).toBe(
+    Math.round(detailBox.x + detailBox.width),
+  );
+  await page.mouse.move(detailBox.x + detailBox.width - 40, detailBox.y + 200);
+  await page.mouse.wheel(0, 240);
+  await expect
+    .poll(() => page.locator(".settings-screen").evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
+
+  await page.setViewportSize({ width: 1440, height: 720 });
+  await page.getByRole("button", { name: "New note" }).click();
+  await expect(editor).toBeVisible();
+  const longNote = [
+    "# Desktop Scroll Check",
+    ...Array.from({ length: 40 }, (_, i) => `\nParagraph ${i + 1} to overflow desktop view.`),
+  ].join("\n");
+  await editor.fill(longNote);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+
+  const editDetailBox = await page.locator(".pane-detail").boundingBox();
+  const textareaBox = await editor.boundingBox();
+  if (!editDetailBox || !textareaBox) throw new Error("missing editor layout boxes");
+  expect(Math.round(textareaBox.x + textareaBox.width)).toBe(
+    Math.round(editDetailBox.x + editDetailBox.width),
+  );
+  await editor.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await page.mouse.move(editDetailBox.x + editDetailBox.width - 40, editDetailBox.y + 260);
+  await page.mouse.wheel(0, 260);
+  await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(view).toBeVisible();
+  const previewBox = await view.boundingBox();
+  if (!previewBox) throw new Error("missing preview layout box");
+  expect(Math.round(previewBox.x + previewBox.width)).toBe(
+    Math.round(editDetailBox.x + editDetailBox.width),
+  );
+  await view.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await page.mouse.move(editDetailBox.x + editDetailBox.width - 40, editDetailBox.y + 260);
+  await page.mouse.wheel(0, 260);
+  await expect.poll(() => view.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  // Clicking in the outer blank margin keeps preview mode instead of jumping into the editor.
+  await page.mouse.click(editDetailBox.x + 40, editDetailBox.y + 260);
+  await expect(editor).toBeHidden();
 });

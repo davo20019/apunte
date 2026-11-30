@@ -1035,12 +1035,12 @@ button:disabled {
   color: var(--accent-text);
 }
 
+/* Full pane width so the scrollbar sits on the pane edge and side margins still scroll;
+   inline padding centres the reading column (632px narrow, 592px wide). */
 .editor-textarea {
   flex: 1;
   width: 100%;
-  max-width: 680px;
-  margin: 0 auto;
-  padding: 12px 24px 80px;
+  padding: 12px max(24px, calc((100% - 632px) / 2)) 80px;
   border: none;
   outline: none;
   resize: none;
@@ -1064,9 +1064,7 @@ button:disabled {
   flex: 1;
   overflow-y: auto;
   width: 100%;
-  max-width: 680px;
-  margin: 0 auto;
-  padding: 12px 24px 80px;
+  padding: 12px max(24px, calc((100% - 632px) / 2)) 80px;
   font-size: 1.0625rem;
   line-height: 1.55;
   letter-spacing: -0.005em;
@@ -1075,7 +1073,7 @@ button:disabled {
 @media (min-width: 800px) {
   .editor-textarea,
   .editor-preview {
-    padding: 24px 44px 88px;
+    padding: 24px max(44px, calc((100% - 592px) / 2)) 88px;
   }
 }
 
@@ -1885,14 +1883,12 @@ dialog[open]::backdrop {
   font-size: 0.9375rem;
 }
 
-/* Settings screen — Apple-style grouped inset cards */
+/* Settings screen — Apple-style grouped inset cards (568px column, full-width scroller) */
 .settings-screen {
   flex: 1;
   overflow-y: auto;
   width: 100%;
-  max-width: 600px;
-  margin: 0 auto;
-  padding: 20px 16px 72px;
+  padding: 20px max(16px, calc((100% - 568px) / 2)) 72px;
 }
 
 .settings-group {
@@ -2110,21 +2106,25 @@ dialog[open]::backdrop {
   max-width: 64px;
 }
 
-/* Folder and dates under a note's top bar: quiet, one line. */
+/* Folder and dates under a note's top bar: quiet, one line, aligned with the note text. */
 .note-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 10px;
   width: 100%;
-  max-width: 680px;
-  margin: 0 auto;
-  padding: 0 24px 4px;
+  padding: 0 max(24px, calc((100% - 632px) / 2)) 4px;
   font-size: 0.875rem;
   color: var(--muted);
   /* Above the note, so the folder link's tap area is not covered by it. */
   position: relative;
   z-index: 1;
+}
+
+@media (min-width: 800px) {
+  .note-meta {
+    padding: 0 max(44px, calc((100% - 592px) / 2)) 4px;
+  }
 }
 
 .note-meta-folder {

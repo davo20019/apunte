@@ -590,6 +590,13 @@ export function Editor({
     if (!isTap(press, e.clientX, e.clientY, performance.now(), el.scrollTop)) return;
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && el.contains(selection.anchorNode)) return;
+    // On wide screens the preview fills the pane so the scrollbar sits on the edge;
+    // clicks in the outer blank margins (or on a classic scrollbar) shouldn't start editing.
+    if (target === el) {
+      const rect = el.getBoundingClientRect();
+      const margin = Math.max(0, (el.clientWidth - 680) / 2);
+      if (e.clientX < rect.left + margin || e.clientX > rect.left + el.clientWidth - margin) return;
+    }
     // A tap on a checklist item's text ticks it, the same as a tap on its box.
     const box = target
       .closest(".task-row")
