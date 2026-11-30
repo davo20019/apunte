@@ -19,6 +19,8 @@ export interface Note {
   createdAt: number; // unix ms
   updatedAt: number; // unix ms
   deletedAt: number | null; // unix ms
+  /** When it was pinned to the top of the lists (unix ms); null or absent when not pinned. */
+  pinnedAt?: number | null;
 }
 
 export interface NoteSummary {
@@ -31,6 +33,8 @@ export interface NoteSummary {
   /** The notes list only: raw markdown after the title line, up to 600 chars. Empty when locked. */
   preview?: string;
   locked: boolean;
+  /** When it was pinned (unix ms); null or absent when not pinned. */
+  pinnedAt?: number | null;
 }
 
 /** A note in Recently deleted. */

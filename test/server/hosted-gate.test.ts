@@ -14,6 +14,7 @@ const endpoints = [
   ["PUT", "/api/files/a", "123"],
   ["DELETE", "/api/files/a", undefined],
   ["POST", "/api/tokens", JSON.stringify({ name: "New", scope: "write" })],
+  ["PUT", `/api/notes/${id}/pin`, JSON.stringify({ pinned: true })],
 ] as const;
 
 async function fillLimits(userId: string, existingNotes: number) {
@@ -70,6 +71,7 @@ describe("hosted account gate", () => {
       }
       for (const path of [
         "/api/notes",
+        "/api/notes?pinned=1",
         "/api/notes?q=Hello",
         `/api/notes/${id}`,
         "/files/a",

@@ -313,7 +313,8 @@ describe("notes API", () => {
       ).notes;
     const byId = Object.fromEntries((await get()).map((n) => [n.id, n]));
     expect(byId[ID1]?.preview).toBe("- [ ] milk\n- [x] **bread**\n\nfor sunday");
-    expect(byId[ID1]?.snippet).toBe("milk bread for sunday");
+    // Mostly a checklist: its progress, items left to do first.
+    expect(byId[ID1]?.snippet).toBe("1 of 2 done · milk, bread");
     expect(byId[ID2]?.preview).toBe(long.trimEnd().slice(0, 600));
     expect(byId[ID2]?.preview?.length).toBe(600);
     expect(byId[ID3]).toMatchObject({ locked: true, snippet: "", preview: "" });
@@ -325,6 +326,7 @@ describe("notes API", () => {
       [ID3]: "",
     });
     expect(found.find((n) => n.id === ID1)?.preview).toBe(byId[ID1]?.preview);
+    expect(found.find((n) => n.id === ID1)?.snippet).toBe("1 of 2 done · milk, bread");
 
     // Recently deleted and the store's own default leave it out.
     await app.request(`${ORIGIN}/api/notes/${ID1}`, { method: "DELETE", headers: session });
@@ -335,5 +337,145 @@ describe("notes API", () => {
     expect(trash.notes[0]).not.toHaveProperty("preview");
     const plain = await deps.notes.listNotes(userId, { limit: 50 });
     expect(plain.notes.every((n) => !("preview" in n))).toBe(true);
+  });
+
+  it("pins and unpins notes, lists them apart, and keeps the pin through delete and restore", async () => {
+    let clock = 1_000_000;
+    const { app, deps, userId, cookie, readToken, writeToken } = await testApp({
+      now: () => clock,
+    });
+    const session = { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" };
+    const ids = [ID1, ID2, ID3, "44444444-4444-4444-8444-444444444444"];
+    const paths = [null, "Work", "Work/Ideas", "Home"];
+    for (const [i, id] of ids.entries()) {
+      clock += 1000;
+      await deps.notes.saveNote(userId, {
+        id,
+        body: `# Note ${i}
+body`,
+        baseVersion: 0,
+        actor: "owner",
+        now: clock,
+        path: paths[i] ?? null,
+      });
+    }
+    const pin = (id: string, pinned: unknown, headers: Record<string, string> = session) =>
+      app.request(`${ORIGIN}/api/notes/${id}/pin`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ pinned }),
+      });
+    const list = async (q: string) =>
+      (await (
+        await app.request(`${ORIGIN}/api/notes${q}`, { headers: { Cookie: cookie } })
+      ).json()) as { notes: NoteSummary[]; nextCursor: string | null };
+    const idsOf = async (q: string) => (await list(q)).notes.map((n) => n.id);
+
+    // Pinning changes neither the version nor the date.
+    clock += 1000;
+    const before = await deps.notes.getNote(userId, ID2);
+    const res = await pin(ID2, true);
+    expect(res.status).toBe(200);
+    const pinned = (await res.json()) as Note;
+    expect(pinned.pinnedAt).toBe(clock);
+    expect(pinned.version).toBe(before?.version);
+    expect(pinned.updatedAt).toBe(before?.updatedAt);
+    // A write token may pin too; pinning again keeps the first time.
+    clock += 1000;
+    const byToken = await pin(ID3, true, {
+      Authorization: `Bearer ${writeToken}`,
+      "Content-Type": "application/json",
+    });
+    expect(byToken.status).toBe(200);
+    clock += 1000;
+    expect(((await (await pin(ID2, true)).json()) as Note).pinnedAt).toBe(pinned.pinnedAt);
+
+    // Newest pin first; the main list leaves them out, the plain list and search do not.
+    expect(await idsOf("?pinned=1")).toEqual([ID3, ID2]);
+    expect((await list("?pinned=1")).notes[0]?.pinnedAt).toBe((pinned.pinnedAt ?? 0) + 1000);
+    expect(await idsOf("?pinned=0")).toEqual([ids[3], ID1]);
+    expect(await idsOf("")).toEqual([ids[3], ID3, ID2, ID1]);
+    expect((await idsOf("?q=body&pinned=1")).sort()).toEqual([...ids].sort());
+    expect((await idsOf("?q=body&pinned=0")).sort()).toEqual([...ids].sort());
+    // A folder holds its own pins and those of the folders below it.
+    expect(await idsOf("?pinned=1&folder=Work")).toEqual([ID3, ID2]);
+    expect(await idsOf("?pinned=1&folder=Work%2FIdeas")).toEqual([ID3]);
+    expect(await idsOf("?pinned=1&folder=Home")).toEqual([]);
+    expect(await idsOf("?pinned=0&folder=Work")).toEqual([]);
+    expect(await idsOf("?pinned=0&folder=Home")).toEqual([ids[3]]);
+
+    // The main list pages as before, without the pinned notes.
+    for (let i = 0; i < 60; i++) {
+      clock += 1;
+      await deps.notes.saveNote(userId, {
+        id: crypto.randomUUID(),
+        body: `# Filler ${i}`,
+        baseVersion: 0,
+        actor: "owner",
+        now: clock,
+      });
+    }
+    const first = await list("?pinned=0");
+    expect(first.notes).toHaveLength(50);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await list(`?pinned=0&cursor=${first.nextCursor}`);
+    const paged = [...first.notes, ...second.notes].map((n) => n.id);
+    expect(second.nextCursor).toBeNull();
+    expect(paged).toHaveLength(62);
+    expect(paged).not.toContain(ID2);
+    expect(paged).not.toContain(ID3);
+    // pinned=1 is one page, whatever cursor is sent.
+    expect((await list(`?pinned=1&cursor=${first.nextCursor}`)).nextCursor).toBeNull();
+
+    // Read tokens cannot pin; bad input, unknown ids and deleted notes are refused.
+    const readPin = await pin(ID1, true, {
+      Authorization: `Bearer ${readToken}`,
+      "Content-Type": "application/json",
+    });
+    expect(readPin.status).toBe(403);
+    expect((await pin(ID1, "yes")).status).toBe(400);
+    expect((await pin("55555555-5555-4555-8555-555555555555", true)).status).toBe(404);
+
+    // Deleting keeps the pin, so restoring brings it back; a deleted note cannot be pinned.
+    await app.request(`${ORIGIN}/api/notes/${ID2}`, { method: "DELETE", headers: session });
+    expect(await idsOf("?pinned=1")).toEqual([ID3]);
+    expect((await pin(ID2, false)).status).toBe(404);
+    const restored = (await (
+      await app.request(`${ORIGIN}/api/notes/${ID2}/restore`, { method: "POST", headers: session })
+    ).json()) as Note;
+    expect(restored.pinnedAt).toBe(pinned.pinnedAt);
+    expect(await idsOf("?pinned=1")).toEqual([ID3, ID2]);
+
+    // Unpinning puts the note back among the rest.
+    const unpinned = (await (await pin(ID2, false)).json()) as Note;
+    expect(unpinned.pinnedAt).toBeNull();
+    expect(await idsOf("?pinned=1")).toEqual([ID3]);
+    expect(await idsOf("?pinned=0&folder=Work")).toEqual([ID2]);
+  });
+
+  it("pins a locked note without touching its envelope", async () => {
+    const { app, deps, userId, cookie } = await testApp();
+    const session = { Cookie: cookie, Origin: ORIGIN, "Content-Type": "application/json" };
+    const kid = newKid();
+    await deps.notes.setupLock(userId, storeWraps(userId, kid, deps.now()));
+    const sealed = envelope(kid);
+    await app.request(`${ORIGIN}/api/notes/${ID1}`, {
+      method: "PUT",
+      headers: session,
+      body: JSON.stringify({ title: "Bank", locked: sealed, version: 0 }),
+    });
+    const res = await app.request(`${ORIGIN}/api/notes/${ID1}/pin`, {
+      method: "PUT",
+      headers: session,
+      body: JSON.stringify({ pinned: true }),
+    });
+    expect(res.status).toBe(200);
+    const note = (await res.json()) as Note;
+    expect(note.locked).toBe(sealed);
+    expect(note.version).toBe(1);
+    const pinned = (await (
+      await app.request(`${ORIGIN}/api/notes?pinned=1`, { headers: { Cookie: cookie } })
+    ).json()) as { notes: NoteSummary[] };
+    expect(pinned.notes).toMatchObject([{ id: ID1, locked: true, snippet: "", preview: "" }]);
   });
 });

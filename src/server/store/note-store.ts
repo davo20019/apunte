@@ -30,13 +30,26 @@ export interface NoteStore {
   listNotes(
     userId: string,
     // folder: that folder and every folder below it. preview: add each summary's card preview.
-    opts: { q?: string; cursor?: string; limit: number; folder?: string; preview?: boolean },
+    // pinned (ignored by a search): "only" lists pinned notes, newest pin first, up to `limit`,
+    // in one page; "exclude" leaves them out. Left out, every note is listed.
+    opts: {
+      q?: string;
+      cursor?: string;
+      limit: number;
+      folder?: string;
+      preview?: boolean;
+      pinned?: "only" | "exclude";
+    },
   ): Promise<{ notes: NoteSummary[]; nextCursor: string | null }>;
   // Each folder that holds live notes, with how many it holds directly.
   listFolders(userId: string): Promise<{ path: string; count: number }[]>;
   getNote(userId: string, id: string): Promise<Note | null>;
   getNoteAny(userId: string, id: string): Promise<Note | null>;
   saveNote(userId: string, input: SaveNoteInput): Promise<SaveResult>;
+  // Pins a live note at `pinnedAt` (an existing pin keeps its time), or unpins it with null.
+  // Version and dates stay. Null when the user has no such live note.
+  setPinned(userId: string, id: string, pinnedAt: number | null): Promise<Note | null>;
+  // Soft delete; pinned_at stays, so restoring brings the pin back.
   deleteNote(userId: string, id: string, now: number): Promise<boolean>;
   // Recently deleted: notes deleted after `since`, newest deleted first.
   listTrash(

@@ -9,6 +9,7 @@ import type { Deps, Principal, SaveNoteInput } from "../types.js";
 
 const MAX_NOTE_BYTES = 2 * 1024 * 1024;
 const LIST_PAGE_SIZE = 50;
+const PINNED_LIMIT = 100;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principal } }> {
@@ -22,12 +23,23 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     const cursor = c.req.query("cursor") || undefined;
     const folder = normalizeFolder(c.req.query("folder") ?? "");
     if (folder === undefined) return c.json({ error: "invalid_path" }, 400);
+    // pinned=1: the pinned notes, in one list. pinned=0: every other note, page by page.
+    // Left out (and in a search), pinning makes no difference.
+    const pinnedParam = c.req.query("pinned");
+    const pinned = q
+      ? undefined
+      : pinnedParam === "1"
+        ? "only"
+        : pinnedParam === "0"
+          ? "exclude"
+          : undefined;
     const result = await deps.notes.listNotes(principal.userId, {
       q,
-      cursor,
-      limit: LIST_PAGE_SIZE,
+      cursor: pinned === "only" ? undefined : cursor,
+      limit: pinned === "only" ? PINNED_LIMIT : LIST_PAGE_SIZE,
       folder: folder ?? undefined,
       preview: true,
+      pinned,
     });
     return c.json(result);
   });
@@ -196,6 +208,27 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       return c.json({ error: "conflict", note: result.conflict }, 409);
     }
     return c.json(result.note);
+  });
+
+  // Pins a note to the top of its lists, or unpins it: { pinned: boolean }. The person or a
+  // write token; a locked note can be pinned too. The note's version and dates stay.
+  app.put("/:id/pin", requireWritable(deps), requireWrite, async (c) => {
+    const principal = c.get("principal");
+    let data: unknown;
+    try {
+      data = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_json" }, 400);
+    }
+    const pinned = (data as { pinned?: unknown } | null)?.pinned;
+    if (typeof pinned !== "boolean") return c.json({ error: "invalid_input" }, 400);
+    const note = await deps.notes.setPinned(
+      principal.userId,
+      c.req.param("id"),
+      pinned ? deps.now() : null,
+    );
+    if (!note) return c.json({ error: "not_found" }, 404);
+    return c.json(note);
   });
 
   app.delete("/:id", requireWritable(deps), requireSession, async (c) => {

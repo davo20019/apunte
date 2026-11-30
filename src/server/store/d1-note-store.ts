@@ -1,6 +1,6 @@
 import type { LockWrap, LockWrapKind } from "../../shared/lock.js";
 import { bodyPreview, plainText } from "../../shared/plain.js";
-import { deriveTitle, makeSnippet } from "../title.js";
+import { checklistSnippet, deriveTitle, makeSnippet } from "../title.js";
 import type {
   Note,
   NoteSummary,
@@ -105,6 +105,7 @@ interface NoteRow {
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
+  pinned_at: number | null;
 }
 
 interface SearchRow extends NoteRow {
@@ -126,17 +127,20 @@ function rowToNote(row: NoteRow): Note {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
+    pinnedAt: row.pinned_at ?? null,
   };
 }
 
 function rowToSummary(row: NoteRow, snippet?: string | null, preview = false): NoteSummary {
   const locked = row.locked !== null && row.locked !== undefined;
   // A locked note's stored body is its title; never echo it (or an FTS snippet) as a preview.
+  // A checklist reads as its progress, in search results too.
   const cleanSnippet = locked
     ? ""
-    : snippet && snippet.trim().length > 0
-      ? plainText(snippet).slice(0, 120)
-      : makeSnippet(row.body);
+    : (checklistSnippet(row.body) ??
+      (snippet && snippet.trim().length > 0
+        ? plainText(snippet).slice(0, 120)
+        : makeSnippet(row.body)));
   return {
     id: row.id,
     title: row.title,
@@ -146,6 +150,7 @@ function rowToSummary(row: NoteRow, snippet?: string | null, preview = false): N
     snippet: cleanSnippet,
     ...(preview ? { preview: locked ? "" : bodyPreview(row.body) } : {}),
     locked,
+    pinnedAt: row.pinned_at ?? null,
   };
 }
 
@@ -270,6 +275,7 @@ function absentNote(userId: string, input: SaveNoteInput): Note {
     createdAt: input.now,
     updatedAt: input.now,
     deletedAt: null,
+    pinnedAt: null,
   };
 }
 
@@ -332,7 +338,14 @@ export class D1NoteStore implements NoteStore {
 
   async listNotes(
     userId: string,
-    opts: { q?: string; cursor?: string; limit: number; folder?: string; preview?: boolean },
+    opts: {
+      q?: string;
+      cursor?: string;
+      limit: number;
+      folder?: string;
+      preview?: boolean;
+      pinned?: "only" | "exclude";
+    },
   ): Promise<{ notes: NoteSummary[]; nextCursor: string | null }> {
     const withPreview = opts.preview === true;
     const limit = Math.max(1, opts.limit);
@@ -370,12 +383,27 @@ export class D1NoteStore implements NoteStore {
       }
     }
 
+    // Pinned notes come as one list, newest pin first; search above ignores pinning.
+    if (opts.pinned === "only") {
+      const { results } = await this.db
+        .prepare(
+          `SELECT * FROM notes
+           WHERE user_id = ? AND deleted_at IS NULL AND pinned_at IS NOT NULL${inFolder("path")}
+           ORDER BY pinned_at DESC, id DESC
+           LIMIT ?`,
+        )
+        .bind(userId, ...folderArgs, limit)
+        .all<NoteRow>();
+      return { notes: results.map((r) => rowToSummary(r, null, withPreview)), nextCursor: null };
+    }
+    const unpinned = opts.pinned === "exclude" ? " AND pinned_at IS NULL" : "";
+
     const decoded = opts.cursor ? decodeListCursor(opts.cursor) : null;
     const stmt = decoded
       ? this.db
           .prepare(
             `SELECT * FROM notes
-             WHERE user_id = ? AND deleted_at IS NULL${inFolder("path")}
+             WHERE user_id = ? AND deleted_at IS NULL${unpinned}${inFolder("path")}
                AND (updated_at < ? OR (updated_at = ? AND id < ?))
              ORDER BY updated_at DESC, id DESC
              LIMIT ?`,
@@ -384,7 +412,7 @@ export class D1NoteStore implements NoteStore {
       : this.db
           .prepare(
             `SELECT * FROM notes
-             WHERE user_id = ? AND deleted_at IS NULL${inFolder("path")}
+             WHERE user_id = ? AND deleted_at IS NULL${unpinned}${inFolder("path")}
              ORDER BY updated_at DESC, id DESC
              LIMIT ?`,
           )
@@ -605,6 +633,20 @@ export class D1NoteStore implements NoteStore {
       return { ok: false, reason: "locked" };
     }
     return { ok: false, reason: "conflict", conflict: conflict ?? absentNote(userId, input) };
+  }
+
+  async setPinned(userId: string, id: string, pinnedAt: number | null): Promise<Note | null> {
+    // Pinning again keeps the first pin's time; neither changes the version or the date.
+    const row = await this.db
+      .prepare(
+        `UPDATE notes
+         SET pinned_at = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(pinned_at, ?) END
+         WHERE id = ? AND user_id = ? AND deleted_at IS NULL
+         RETURNING *`,
+      )
+      .bind(pinnedAt, pinnedAt, id, userId)
+      .first<NoteRow>();
+    return row ? rowToNote(row) : null;
   }
 
   async deleteNote(userId: string, id: string, now: number): Promise<boolean> {

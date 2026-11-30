@@ -37,6 +37,7 @@ const ROUTES: Record<string, "notes" | "files" | "settings" | "public" | "guard"
   "GET /api/notes/:id": "notes",
   "PUT /api/notes/:id": "notes",
   "DELETE /api/notes/:id": "notes",
+  "PUT /api/notes/:id/pin": "notes",
   "POST /api/notes/:id/restore": "notes",
   "ALL /api/folders/*": "guard",
   "GET /api/folders": "notes",
@@ -135,6 +136,9 @@ async function world() {
     path: FOLDER_A,
     now,
   });
+  // Pinned, so B's pinned list would show it if it leaked; the deleted one keeps its pin too.
+  await deps.notes.setPinned(a.userId, NOTE_A, now);
+  await deps.notes.setPinned(a.userId, TRASHED_A, now);
   await deps.notes.deleteNote(a.userId, TRASHED_A, now);
   const fileBytes = new TextEncoder().encode(FILE_A_TEXT);
   const stored = await deps.files.put(a.userId, FILE_A, fileBytes.buffer, "text/plain");
@@ -338,7 +342,13 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
 
     it("notes: list and search never show A's note", async () => {
       const w = await world();
-      for (const path of ["/api/notes", `/api/notes?q=${SECRET}`, "/api/notes?q=Alpha"]) {
+      for (const path of [
+        "/api/notes",
+        "/api/notes?pinned=1",
+        "/api/notes?pinned=0",
+        `/api/notes?q=${SECRET}`,
+        "/api/notes?q=Alpha",
+      ]) {
         const res = await clean(req(w, cred, "GET", path));
         expect(res.status).toBe(200);
         expect(JSON.parse(res.text)).toEqual({ notes: [], nextCursor: null });
@@ -353,7 +363,11 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
       expect(JSON.parse(folders.text)).toEqual({ folders: [] });
       for (const folder of ["Shared", FOLDER_A]) {
         const q = encodeURIComponent(folder);
-        for (const path of [`/api/notes?folder=${q}`, `/api/notes?folder=${q}&q=${SECRET}`]) {
+        for (const path of [
+          `/api/notes?folder=${q}`,
+          `/api/notes?folder=${q}&pinned=1`,
+          `/api/notes?folder=${q}&q=${SECRET}`,
+        ]) {
           const res = await clean(req(w, cred, "GET", path));
           expect(JSON.parse(res.text)).toEqual({ notes: [], nextCursor: null });
         }
@@ -428,6 +442,21 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
       const strip = (text: string, id: string) =>
         text.replaceAll(id, "ID").replace(/"(createdAt|updatedAt)":\d+/g, '"$1":0');
       expect(strip(mine.text, NOTE_A)).toBe(strip(unknown.text, UNKNOWN));
+    });
+
+    it("notes: pinning or unpinning A's note id is 404, like an unknown id", async () => {
+      const w = await world();
+      for (const id of [NOTE_A, TRASHED_A]) {
+        for (const pinned of [true, false]) {
+          const mine = await clean(req(w, cred, "PUT", `/api/notes/${id}/pin`, { pinned }));
+          const unknown = await clean(req(w, cred, "PUT", `/api/notes/${UNKNOWN}/pin`, { pinned }));
+          expect(mine.status).toBe(canWrite ? 404 : 403);
+          expect(mine).toEqual(unknown);
+          await w.expectAUnchanged();
+        }
+      }
+      const pins = await clean(req(w, cred, "GET", "/api/notes?pinned=1"));
+      expect(JSON.parse(pins.text)).toEqual({ notes: [], nextCursor: null });
     });
 
     it("notes: DELETE on A's note id leaves A's note alone", async () => {

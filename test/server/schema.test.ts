@@ -28,6 +28,24 @@ describe("schema", () => {
     }
   });
 
+  it("adds pinned_at to notes, null by default, with an index", async () => {
+    const db = await freshDb();
+    const { results } = await db.prepare("PRAGMA table_info(notes)").all<{
+      name: string;
+      notnull: number;
+      dflt_value: unknown;
+    }>();
+    expect(results.find((c) => c.name === "pinned_at")).toMatchObject({
+      notnull: 0,
+      dflt_value: null,
+    });
+    const index = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?")
+      .bind("idx_notes_user_pinned")
+      .first();
+    expect(index).not.toBeNull();
+  });
+
   it("keeps notes_fts in step through triggers", async () => {
     const db = await freshDb();
     await db.prepare("INSERT INTO users (id, created_at) VALUES (?, ?)").bind("u1", 1000).run();
