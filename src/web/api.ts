@@ -290,6 +290,7 @@ export const api = {
     json<{ renewed: true } | { email: string }>("/api/hosted/welcome", "POST", { session }),
   claim: (token: string) =>
     json<{ email: string; kind: "finish" | "recover" }>("/api/hosted/claim", "POST", { token }),
+  claimContinue: () => json<{ ok: true }>("/api/hosted/claim/continue", "POST"),
   recover: (email: string) => json<{ ok: true }>("/api/hosted/recover", "POST", { email }),
   signinLink: (email: string) => json<{ ok: true }>("/api/hosted/signin-link", "POST", { email }),
   signin: (token: string) => json<{ ok: true }>("/api/hosted/signin", "POST", { token }),

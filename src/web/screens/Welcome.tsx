@@ -60,6 +60,18 @@ export function Welcome({ kind, value, onDone }: WelcomeProps) {
     }
   }
 
+  async function handleContinue() {
+    setError(null);
+    setBusy(true);
+    try {
+      await api.claimContinue();
+      onDone();
+    } catch (err) {
+      setError(errorText(err, "Could not sign you in. Try again."));
+      setBusy(false);
+    }
+  }
+
   if (problem) {
     return (
       <AuthCard
@@ -104,6 +116,21 @@ export function Welcome({ kind, value, onDone }: WelcomeProps) {
         <p class="error-text" role="alert">
           {error}
         </p>
+      )}
+      {email !== null && (
+        <>
+          <button
+            type="button"
+            class={`btn auth-btn${error ? " primary" : ""}`}
+            disabled={busy}
+            onClick={() => void handleContinue()}
+          >
+            Continue without a passkey
+          </button>
+          <p class="auth-note">
+            Next time, sign in with a link we email you. You can add a passkey later in Settings.
+          </p>
+        </>
       )}
     </AuthCard>
   );

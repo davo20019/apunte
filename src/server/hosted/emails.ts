@@ -150,7 +150,7 @@ export function welcomeEmail(a: {
     ],
     button: { label: "Open Apunte", url: a.appUrl },
     after: [
-      "On another device: sign in with the passkey you just made. Chrome signed in to the same Google account already has it; anywhere else, choose to use a phone and scan the QR code. Then add a passkey for that device in Settings.",
+      'To sign in on another device, use your passkey if you made one, or tap "Email me a sign-in link" on the sign-in screen.',
       ...(a.free
         ? []
         : ["To change your card, see invoices or cancel, go to Settings, then Manage billing."]),

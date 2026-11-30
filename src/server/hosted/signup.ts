@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
-import { hasForeignOrigin, readBody } from "../auth/passkeys.js";
+import { hasForeignOrigin, readBody, startSession } from "../auth/passkeys.js";
 import type { Deps, HostedDeps, Principal } from "../types.js";
+import { longDate, welcomeEmail } from "./emails.js";
 import {
   CHECKOUT_COOKIE,
   CLAIM_COOKIE,
@@ -180,6 +181,54 @@ export function signupRoutes(deps: Deps): Hono<{ Variables: { principal: Princip
     if (link.kind === "recover") await deps.notes.deleteSessions(user.id);
     await claimFor(deps, c, user.id, link.kind === "recover" ? "recover" : "claim");
     return c.json({ email: user.email, kind: link.kind });
+  });
+
+  // Not every phone can make a passkey (no password manager set up is common). The emailed
+  // link already proved the address, so it can sign the person in without one; later
+  // visits use an emailed sign-in link, and the app offers a passkey where it can.
+  app.post("/claim/continue", async (c) => {
+    if (hasForeignOrigin(c)) return c.json({ error: "bad_origin" }, 403);
+    const secret = readSecretCookie(c, CLAIM_COOKIE);
+    if (secret === null) return c.json({ error: "invalid_link" }, 400);
+    const hash = await hashSecret(secret);
+    const now = deps.now();
+    const link = await accounts.getLink(hash);
+    if (
+      link?.kind !== "claim" ||
+      link.usedAt !== null ||
+      link.expiresAt <= now ||
+      link.userId === null
+    ) {
+      return c.json({ error: "invalid_link" }, 400);
+    }
+    const user = await deps.notes.getUser(link.userId);
+    if (!user || !(await accounts.useLink(hash, now))) {
+      return c.json({ error: "invalid_link" }, 400);
+    }
+    clearSecretCookie(c, CLAIM_COOKIE);
+    const firstVisit =
+      link.ref !== "recover" && (await deps.notes.listPasskeys(user.id)).length === 0;
+    await startSession(deps, c, user.id);
+    if (firstVisit) {
+      // No "finish setting up" reminders: the account is set up.
+      await accounts.markFinishSent(user.id, now);
+      if (user.email) {
+        try {
+          await hosted.mailer.send({
+            to: user.email,
+            ...welcomeEmail({
+              appUrl,
+              priceLabel: hosted.priceLabel,
+              renewsOn: user.paidUntil ? longDate(user.paidUntil) : null,
+              free: user.plan === "invited",
+            }),
+          });
+        } catch (error) {
+          console.error(`welcome email: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+    return c.json({ ok: true });
   });
 
   return app;

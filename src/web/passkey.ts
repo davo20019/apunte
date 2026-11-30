@@ -66,7 +66,7 @@ export function passkeyFailureText(err: unknown): string {
     return "This browser can't create passkeys. Open the link in Chrome or Safari (in Gmail: ⋮ → Open in Chrome), then try again.";
   }
   if (name === "NotAllowedError") {
-    return "The passkey wasn't created. Try again. If no prompt appeared, open the link in Chrome or Safari instead of your email app.";
+    return "The passkey wasn't created. Try again, or continue without one.";
   }
-  return "Could not create the passkey. If you opened this from an email app, open the link in Chrome or Safari and try again.";
+  return "This phone couldn't save a passkey. Continue without one: you'll sign in with a link we email you.";
 }

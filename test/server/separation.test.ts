@@ -71,6 +71,7 @@ const HOSTED_ROUTES: Record<string, "account" | "public" | "guard" | "owner"> = 
   "POST /api/hosted/checkout": "public",
   "POST /api/hosted/welcome": "public",
   "POST /api/hosted/claim": "public",
+  "POST /api/hosted/claim/continue": "public",
   "POST /api/hosted/webhook": "public",
   "POST /api/hosted/recover": "public",
   "POST /api/hosted/signin-link": "public",

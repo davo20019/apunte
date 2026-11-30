@@ -121,3 +121,22 @@ describe("free accounts by invitation", () => {
     expect(free.text).not.toContain("$12");
   });
 });
+
+describe("continue without a passkey", () => {
+  it("an invited person signs in from the emailed link without making a passkey", async () => {
+    const created = (await (await invite("nopasskey@test.dev")).json()) as { id: string };
+    const token = tokenIn(w.mailer.sent.at(-1)?.text ?? "");
+    const claim = await w.post("/api/hosted/claim", { token });
+    const cookie = claim.headers.getSetCookie().join("; ");
+    const res = await w.post("/api/hosted/claim/continue", {}, { cookie });
+    expect(res.status).toBe(200);
+    const session = res.headers.getSetCookie().find((c) => c.startsWith("apunte_session="));
+    expect(session).toBeTruthy();
+    expect(w.mailer.sent.at(-1)?.subject).toBe("Welcome to Apunte");
+    expect(await w.deps.notes.listPasskeys(created.id)).toHaveLength(0);
+    // The claim works once.
+    expect((await w.post("/api/hosted/claim/continue", {}, { cookie })).status).toBe(400);
+    // No claim cookie, no session.
+    expect((await w.post("/api/hosted/claim/continue", {})).status).toBe(400);
+  });
+});
