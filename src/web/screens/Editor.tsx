@@ -47,6 +47,7 @@ import {
   clearEncryptedDirty,
   decryptNoteForSession,
   encryptNoteForSession,
+  getActiveLockKey,
   lockMeta,
   lockNow,
   lockUnlocked,
@@ -193,6 +194,7 @@ export function Editor({
     setEditing(false);
     setDecrypted(false);
     setDirtyLocked(false);
+    setDecryptError(null);
     if (textareaRef.current) textareaRef.current.value = "";
   }
 
@@ -359,7 +361,8 @@ export function Editor({
   useEffect(() => {
     let cancelled = false;
     if (!noteLocked) return;
-    if (!sessionUnlocked) {
+    if (!sessionUnlocked || !getActiveLockKey()) {
+      setDecryptError(null);
       ensureLockUi();
       return;
     }
@@ -370,7 +373,7 @@ export function Editor({
 
     void decryptNoteForSession(envelope, id)
       .then((plain) => {
-        if (cancelled) return;
+        if (cancelled || !lockUnlocked.value) return;
         setDecryptError(null);
         bodyRef.current = plain;
         setBody(plain);
@@ -385,10 +388,10 @@ export function Editor({
           buildSaver(id, latestVersionRef.current, undefined, true);
         }
       })
-      .catch(() => {
-        if (!cancelled) {
-          setDecryptError("Could not decrypt this note.");
-        }
+      .catch((err) => {
+        if (cancelled || !lockUnlocked.value) return;
+        if (err instanceof Error && err.message === "lock_required") return;
+        setDecryptError("Could not decrypt this note.");
       });
 
     return () => {
@@ -1145,7 +1148,7 @@ export function Editor({
       )}
       <div class="editor-wrap">
         {lockedGate ? (
-          decryptError ? (
+          sessionUnlocked && decryptError ? (
             <div class="detail-empty">{decryptError}</div>
           ) : lockUi ? (
             <lockUi.UnlockPanel title={lockedTitle} />

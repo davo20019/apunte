@@ -569,7 +569,13 @@ describe("runImport", () => {
     const log = (msg: string) => lines.push(msg);
 
     const first = await runImport({ source: FIXTURE, client, log });
-    expect(first).toEqual({ importedNotes: NOTE_COUNT, importedFiles: 1, skipped: 0, failed: [] });
+    expect(first).toEqual({
+      importedNotes: NOTE_COUNT,
+      importedFiles: 1,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(lines.at(-1)).toBe(
       `Imported ${NOTE_COUNT} notes, 1 files. Skipped 0 (already there). Failed 0.`,
     );
@@ -587,7 +593,13 @@ describe("runImport", () => {
 
     const before = JSON.stringify([...api.notes]);
     const second = await runImport({ source: FIXTURE, client, log });
-    expect(second).toEqual({ importedNotes: 0, importedFiles: 1, skipped: NOTE_COUNT, failed: [] });
+    expect(second).toEqual({
+      importedNotes: 0,
+      importedFiles: 1,
+      skipped: NOTE_COUNT,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(lines.at(-1)).toBe(
       `Imported 0 notes, 1 files. Skipped ${NOTE_COUNT} (already there). Failed 0.`,
     );
@@ -617,8 +629,40 @@ describe("runImport", () => {
       log: (msg) => lines.push(msg),
     });
     expect(api.calls).toEqual([]);
-    expect(result).toEqual({ importedNotes: 0, importedFiles: 0, skipped: 0, failed: [] });
+    expect(result).toEqual({
+      importedNotes: 0,
+      importedFiles: 0,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(lines.at(-1)).toBe(`Dry run: would import ${NOTE_COUNT} notes, 1 files.`);
+  });
+
+  it("skips locked notes even with force", async () => {
+    const api = fakeApi("secret");
+    const lockedFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT" && String(input).includes(`/api/notes/${ID.welcome}`)) {
+        return new Response(JSON.stringify({ error: "locked" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return api.fetchImpl(input, init);
+    }) as typeof fetch;
+    const client = new ApiClient("https://apunte.test", "secret", lockedFetch);
+    const lines: string[] = [];
+    const result = await runImport({
+      source: FIXTURE,
+      client,
+      force: true,
+      log: (msg) => lines.push(msg),
+    });
+    expect(result.skippedLocked).toBe(1);
+    expect(result.importedNotes).toBe(NOTE_COUNT - 1);
+    expect(result.failed).toEqual([]);
+    expect(lines.some((l) => l.startsWith("Skipped locked note"))).toBe(true);
+    expect(lines.at(-1)).toContain("1 locked");
   });
 
   it("collects failures instead of stopping", async () => {

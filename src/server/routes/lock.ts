@@ -85,8 +85,9 @@ function parseWrap(
   if (kind !== "passkey" && kind !== "password" && kind !== "recovery") return null;
   if (w.kind !== undefined && w.kind !== kind) return null;
   if (typeof w.id !== "string" || !WRAP_ID_RE.test(w.id)) return null;
-  if (!isValidKid(w.kid)) return null;
-  if (expect.kid !== undefined && w.kid !== expect.kid) return null;
+  const wrapKid = w.kid === undefined ? expect.kid : w.kid;
+  if (!isValidKid(wrapKid)) return null;
+  if (expect.kid !== undefined && wrapKid !== expect.kid) return null;
   if (!validSalt(w.salt)) return null;
   if (typeof w.wrapped !== "string" || !parseWrappedPayload(w.wrapped)) return null;
 
@@ -111,7 +112,7 @@ function parseWrap(
   return {
     id: w.id,
     userId,
-    kid: w.kid,
+    kid: wrapKid,
     kind,
     credentialId,
     salt: w.salt,

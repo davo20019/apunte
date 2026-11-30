@@ -16,6 +16,7 @@ export interface ImportResult {
   importedNotes: number;
   importedFiles: number;
   skipped: number;
+  skippedLocked: number;
   failed: string[];
 }
 
@@ -32,7 +33,13 @@ function errorText(error: unknown): string {
 export async function runImport(opts: ImportOptions): Promise<ImportResult> {
   const log = opts.log ?? ((msg: string) => console.log(msg));
   const plan = planImport(await readExport(opts.source));
-  const result: ImportResult = { importedNotes: 0, importedFiles: 0, skipped: 0, failed: [] };
+  const result: ImportResult = {
+    importedNotes: 0,
+    importedFiles: 0,
+    skipped: 0,
+    skippedLocked: 0,
+    failed: [],
+  };
 
   for (const entry of plan.skipped) log(`Not imported: ${entry.path} (${entry.reason})`);
 
@@ -59,7 +66,7 @@ export async function runImport(opts: ImportOptions): Promise<ImportResult> {
     const title = note.body.split("\n", 1)[0]?.replace(/^# /, "") ?? "";
     const label = `${note.path ? `${note.path}/` : ""}${title} (${note.id})`;
     try {
-      const outcome = await opts.client.putNote(
+      const outcome = await opts.client.putNoteOutcome(
         note.id,
         {
           body: note.body,
@@ -73,7 +80,10 @@ export async function runImport(opts: ImportOptions): Promise<ImportResult> {
         opts.force,
       );
       if (outcome === "exists") result.skipped++;
-      else result.importedNotes++;
+      else if (outcome === "locked") {
+        result.skippedLocked++;
+        log(`Skipped locked note ${label}`);
+      } else result.importedNotes++;
     } catch (error) {
       result.failed.push(`${label}: ${errorText(error)}`);
     }
@@ -81,7 +91,9 @@ export async function runImport(opts: ImportOptions): Promise<ImportResult> {
 
   log(
     `Imported ${result.importedNotes} notes, ${result.importedFiles} files. ` +
-      `Skipped ${result.skipped} (already there). Failed ${result.failed.length}.`,
+      `Skipped ${result.skipped} (already there)` +
+      (result.skippedLocked > 0 ? `, ${result.skippedLocked} locked` : "") +
+      `. Failed ${result.failed.length}.`,
   );
   for (const failure of result.failed) log(failure);
   return result;

@@ -1770,17 +1770,6 @@ dialog::backdrop {
   flex: 1;
 }
 
-dialog .lock-gate {
-  padding: 12px 0 0;
-  text-align: left;
-  align-items: stretch;
-}
-
-dialog .lock-gate-icon,
-dialog .lock-gate-sub {
-  display: none;
-}
-
 .lock-gate-icon {
   display: inline-flex;
   align-items: center;
@@ -1802,6 +1791,17 @@ dialog .lock-gate-sub {
   margin: 0 0 6px;
   font-size: 14px;
   color: var(--muted);
+}
+
+dialog .lock-gate {
+  padding: 12px 0 0;
+  text-align: left;
+  align-items: stretch;
+}
+
+dialog .lock-gate-icon,
+dialog .lock-gate-sub {
+  display: none;
 }
 
 .lock-gate-form {

@@ -48,7 +48,12 @@ const ERROR_COPY: Record<string, string> = {
   already_setup: "Locked notes were already set up on another device.",
   last_wrap: "This unlock method cannot be removed.",
   stale_kid: "Your lock key changed on another device. Lock and unlock again.",
+  kid_mismatch: "Your lock key changed on another device. Lock and unlock again.",
   lock_not_setup: "Set up locked notes first.",
+  not_setup: "Set up locked notes first.",
+  wrap_exists: "This passkey is already set up for locked notes.",
+  invalid_credential: "That passkey does not belong to this account.",
+  confirm_required: "Type RESET to confirm.",
   too_large: "This note is too large to save.",
   lock_required: "Unlock your locked notes to save changes.",
 };

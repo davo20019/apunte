@@ -475,7 +475,7 @@ export function UnlockPanel({ title, onUnlocked, onCancel }: UnlockPanelProps) {
 
   useEffect(() => {
     let cancelled = false;
-    if (!meta || !meta.kid) {
+    if (!meta?.kid) {
       void refreshLockState().then((s) => {
         if (cancelled || !s) return;
         setMeta(s);
@@ -711,18 +711,33 @@ export function UnlockPanel({ title, onUnlocked, onCancel }: UnlockPanelProps) {
             <label for="unlock-secret-input">
               {mode === "password" ? "Lock password" : "Recovery code"}
             </label>
-            <input
-              id="unlock-secret-input"
-              class={`input${mode === "recovery" ? " recovery-input" : ""}`}
-              type={mode === "password" ? "password" : "text"}
-              autocomplete={mode === "password" ? "current-password" : "off"}
-              spellcheck={false}
-              placeholder={mode === "password" ? "Enter lock password" : "XXXX-XXXX-…"}
-              autofocus
-              value={secret}
-              onInput={(e) => setSecret(e.currentTarget.value)}
-              required
-            />
+            {mode === "password" ? (
+              <input
+                id="unlock-secret-input"
+                class="input"
+                type="password"
+                autocomplete="current-password"
+                spellcheck={false}
+                placeholder="Enter lock password"
+                autofocus
+                value={secret}
+                onInput={(e) => setSecret(e.currentTarget.value)}
+                required
+              />
+            ) : (
+              <input
+                id="unlock-secret-input"
+                class="input recovery-input"
+                type="text"
+                autocomplete="off"
+                spellcheck={false}
+                placeholder="XXXX-XXXX-…"
+                autofocus
+                value={secret}
+                onInput={(e) => setSecret(e.currentTarget.value)}
+                required
+              />
+            )}
           </div>
           <div class="lock-gate-actions">
             {onCancel && (
@@ -1266,16 +1281,29 @@ export function ReauthWrapDialog({
               <label for="reauth-secret-input">
                 {verifyMode === "password" ? "Current lock password" : "Current recovery code"}
               </label>
-              <input
-                id="reauth-secret-input"
-                class="input"
-                type={verifyMode === "password" ? "password" : "text"}
-                autocomplete={verifyMode === "password" ? "current-password" : "off"}
-                autofocus
-                value={verifySecret}
-                onInput={(e) => setVerifySecret(e.currentTarget.value)}
-                required
-              />
+              {verifyMode === "password" ? (
+                <input
+                  id="reauth-secret-input"
+                  class="input"
+                  type="password"
+                  autocomplete="current-password"
+                  autofocus
+                  value={verifySecret}
+                  onInput={(e) => setVerifySecret(e.currentTarget.value)}
+                  required
+                />
+              ) : (
+                <input
+                  id="reauth-secret-input"
+                  class="input recovery-input"
+                  type="text"
+                  autocomplete="off"
+                  autofocus
+                  value={verifySecret}
+                  onInput={(e) => setVerifySecret(e.currentTarget.value)}
+                  required
+                />
+              )}
             </div>
             {error && (
               <p class="error-text" role="alert">

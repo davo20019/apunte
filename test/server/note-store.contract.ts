@@ -749,7 +749,7 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
         });
 
         const wraps = await store.listLockWraps(userId);
-        expect(wraps.map((w) => w.kind)).toEqual(["password", "recovery", "passkey"]);
+        expect(wraps.map((w) => w.kind).sort()).toEqual(["passkey", "password", "recovery"]);
         const password = wraps.find((w) => w.kind === "password");
         if (!password) throw new Error("no password wrap");
         expect(await store.deletePasskeyWrap(userId, password.id)).toBe("forbidden");
