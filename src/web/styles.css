@@ -1066,6 +1066,17 @@ button:disabled {
   margin-left: -1.4em;
 }
 
+/* A checklist inside an item sits under that item's text, not level with it. */
+.editor-preview li > ul > li.task,
+.editor-preview li > ol > li.task {
+  margin-left: 0.6em;
+}
+
+.editor-preview li > ul,
+.editor-preview li > ol {
+  margin-bottom: 0;
+}
+
 /* Each item's row is at least 44px tall, so rows, like their boxes, never share a tap. */
 .editor-preview li.task + li.task {
   margin-top: 0;
