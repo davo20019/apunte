@@ -1,3 +1,4 @@
+import type { LockWrap } from "../../shared/lock.js";
 import type {
   Note,
   NoteSummary,
@@ -9,6 +10,12 @@ import type {
   TrashedNote,
   User,
 } from "../types.js";
+
+export type AddPasskeyWrapResult =
+  | { ok: true }
+  | { ok: false; reason: "not_setup" | "kid_mismatch" | "invalid_credential" | "exists" };
+
+export type ReplaceWrapResult = { ok: true } | { ok: false; reason: "not_setup" | "kid_mismatch" };
 
 export interface NoteStore {
   // New owner rows get plan "owner", status "active"; email is stored trimmed and lowercased.
@@ -54,12 +61,32 @@ export interface NoteStore {
     limit: number,
   ): Promise<{ notes: Note[]; nextCursor: string | null }>;
 
+  // Locked notes & wraps
+  listLockWraps(userId: string): Promise<LockWrap[]>;
+  /** Counts all locked notes for this user, including Recently deleted. */
+  countLockedNotes(userId: string): Promise<number>;
+  /** Atomically inserts all initial wraps only when the user has no wraps yet. False on race. */
+  setupLock(userId: string, wraps: LockWrap[]): Promise<boolean>;
+  /** Adds a passkey wrap for a credential owned by userId, matching the active kid. */
+  addPasskeyWrap(userId: string, wrap: LockWrap): Promise<AddPasskeyWrapResult>;
+  /** Atomically replaces the user's password or recovery wrap for the active kid. */
+  replaceWrap(userId: string, wrap: LockWrap): Promise<ReplaceWrapResult>;
+  /** Deletes a passkey wrap; refuses password/recovery wraps with "forbidden". */
+  deletePasskeyWrap(userId: string, id: string): Promise<"deleted" | "not_found" | "forbidden">;
+  /** Hard-deletes up to `limit` locked notes (live and trashed) for this user. */
+  eraseLockedNotes(userId: string, limit: number): Promise<number>;
+  /** Deletes all lock wraps for this user. */
+  deleteAllLockWraps(userId: string): Promise<void>;
+  /** Merges FTS5 segments so deleted plaintext tokens from newly locked notes are purged. */
+  mergeNotesFts(): Promise<void>;
+
   addPasskey(p: Passkey): Promise<void>;
   // Atomic count check and insert, including the first-claim case (limit = 1).
   addPasskeyBelowLimit(p: Passkey, limit: number): Promise<boolean>;
   getPasskey(id: string): Promise<Passkey | null>;
   listPasskeys(userId: string): Promise<Passkey[]>;
   setPasskeyCounter(id: string, counter: number): Promise<void>;
+  /** Atomically deletes the passkey and any matching passkey lock wrap. */
   deletePasskey(userId: string, id: string): Promise<boolean>;
 
   putChallenge(id: string, challenge: string, expiresAt: number): Promise<void>;

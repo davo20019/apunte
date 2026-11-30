@@ -9,6 +9,8 @@ export interface Note {
   userId: string;
   title: string;
   body: string;
+  /** Serialized LockEnvelope JSON when the note is locked, otherwise null. */
+  locked: string | null;
   path: string | null;
   source: string | null;
   sourceRef: string | null;
@@ -26,6 +28,7 @@ export interface NoteSummary {
   updatedAt: number;
   updatedBy: string;
   snippet: string;
+  locked: boolean;
 }
 
 /** A note in Recently deleted. */
@@ -36,6 +39,12 @@ export interface TrashedNote extends NoteSummary {
 export interface SaveNoteInput {
   id: string;
   body: string;
+  /** Serialized LockEnvelope JSON for locked saves; omit or null for plain saves. */
+  locked?: string | null;
+  /** Explicit validated single-line title for locked saves. */
+  title?: string;
+  /** Session-only explicit permission to replace a locked note with a plain body. */
+  unlock?: boolean;
   baseVersion: number; // 0 = create
   actor: string;
   now: number;
@@ -44,10 +53,13 @@ export interface SaveNoteInput {
   sourceRef?: string | null;
   createdAt?: number; // imports only
   updatedAt?: number; // imports only
-  force?: boolean; // overwrite whatever is there, undelete
+  force?: boolean; // overwrite whatever is there (never overwrites a locked note), undelete
 }
 
-export type SaveResult = { ok: true; note: Note } | { ok: false; conflict: Note };
+export type SaveResult =
+  | { ok: true; note: Note }
+  | { ok: false; reason: "conflict"; conflict: Note }
+  | { ok: false; reason: "locked" };
 
 export type Scope = "read" | "write";
 

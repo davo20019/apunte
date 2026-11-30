@@ -1,18 +1,8 @@
 import { plainLine } from "../shared/plain.js";
 
-const MAX_TITLE_LEN = 200;
-const MAX_SNIPPET_LEN = 120;
+export { deriveTitle, MAX_TITLE_LEN, validateLockedTitle } from "../shared/title.js";
 
-export function deriveTitle(body: string): string {
-  const lines = body.split(/\r?\n/);
-  for (const line of lines) {
-    if (line.trim().length === 0) continue;
-    const stripped = line.replace(/^[#\s]+/, "").trim();
-    if (stripped.length === 0) return "Untitled";
-    return stripped.slice(0, MAX_TITLE_LEN);
-  }
-  return "Untitled";
-}
+const MAX_SNIPPET_LEN = 120;
 
 export function makeSnippet(body: string): string {
   const lines = body.split(/\r?\n/);
