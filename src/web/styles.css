@@ -17,9 +17,9 @@
   --subtle-dark: #686870;
   --border-light: rgba(20, 20, 22, 0.08);
   --border-dark: rgba(242, 242, 244, 0.09);
-  --accent-light: #0071e3;
+  --accent-light: #0066cc;
   --accent-dark: #4da3ff;
-  --accent-soft-light: rgba(0, 113, 227, 0.1);
+  --accent-soft-light: rgba(0, 102, 204, 0.1);
   --accent-soft-dark: rgba(77, 163, 255, 0.14);
   --accent-text-light: #ffffff;
   --accent-text-dark: #07192d;
@@ -690,6 +690,54 @@ button:disabled {
   color: var(--accent);
 }
 
+.pin-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+/* "Pinned" and "Others" above their notes, in the list and the grid. */
+.list-section-label {
+  margin: 0;
+  padding: 14px 12px 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.card-section .list-section-label {
+  padding-left: 4px;
+}
+
+.list-section:first-child .list-section-label,
+.card-section:first-child .list-section-label {
+  padding-top: 6px;
+}
+
+.card-section + .card-section {
+  margin-top: 6px;
+}
+
+/* Nothing under the title: it may wrap onto a second line instead of leaving one blank. */
+.note-row.title-only .note-row-top {
+  align-items: flex-start;
+}
+
+.note-row.title-only .note-row-title {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.note-row.title-only .note-row-meta {
+  line-height: calc(1.0625rem * 1.3);
+}
+
 .note-row-sub {
   margin-top: 3px;
   font-size: 1rem;
@@ -715,6 +763,16 @@ button:disabled {
   color: var(--muted);
   font-size: 1.0625rem;
   text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.list-empty-line {
+  margin: 0;
+}
+
+.list-empty-hint {
+  margin-top: -6px;
+  font-size: 1rem;
 }
 
 .detail-empty {
@@ -1915,6 +1973,10 @@ dialog[open]::backdrop {
 .settings-action-row + .settings-row {
   border-top: 1px solid var(--border);
   min-height: 0;
+}
+
+.settings-chevron {
+  color: var(--muted);
 }
 
 .settings-action-row.danger {

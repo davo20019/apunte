@@ -8,8 +8,10 @@ import {
   dropCachedNote,
   getCachedList,
   getCachedNote,
+  getCachedPinned,
   setCachedList,
   setCachedNote,
+  setCachedPinned,
 } from "../../src/web/cache.js";
 
 const note = (id: string, locked: string | null = null): Note => ({
@@ -36,6 +38,25 @@ afterEach(() => {
 });
 
 describe("cache", () => {
+  it("keeps the pinned list apart from the main list, without locked previews", async () => {
+    const summary: NoteSummary = {
+      id: "pin",
+      title: "Pin",
+      path: null,
+      updatedAt: 1,
+      updatedBy: "owner",
+      snippet: "leak",
+      preview: "leak",
+      locked: true,
+      pinnedAt: 5,
+    };
+    await setCachedPinned([summary]);
+    expect(await getCachedPinned()).toEqual([{ ...summary, snippet: "", preview: "" }]);
+    expect(await getCachedList()).toBeNull();
+    await clearCache();
+    expect(await getCachedPinned()).toBeNull();
+  });
+
   it("clears the cached list, notes, and note index", async () => {
     await setCachedList([
       {

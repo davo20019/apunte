@@ -132,11 +132,13 @@ function handlePutResponse(
 
 export const api = {
   me: () => json<MeResponse>("/api/auth/me"),
-  list(q?: string, cursor?: string, folder?: string) {
+  /** pinned: "only" the pinned notes (one list), or "exclude" them; search ignores it. */
+  list(q?: string, cursor?: string, folder?: string, pinned?: "only" | "exclude") {
     const params = new URLSearchParams();
     if (q !== undefined) params.set("q", q);
     if (cursor !== undefined) params.set("cursor", cursor);
     if (folder !== undefined) params.set("folder", folder);
+    if (pinned !== undefined) params.set("pinned", pinned === "only" ? "1" : "0");
     const query = params.toString();
     return json<{ notes: NoteSummary[]; nextCursor: string | null }>(
       `/api/notes${query ? `?${query}` : ""}`,
@@ -212,6 +214,8 @@ export const api = {
   deleteLockWrap: (id: string) => empty(`/api/lock/wraps/${encodeURIComponent(id)}`, "DELETE"),
   resetLock: (confirm: "RESET") =>
     json<{ deleted: number }>("/api/lock/reset", "POST", { confirm }),
+  /** Pins a note to the top of its lists, or unpins it. */
+  pin: (id: string, pinned: boolean) => json<Note>(`${notePath(id)}/pin`, "PUT", { pinned }),
   remove: (id: string) => empty(notePath(id), "DELETE"),
   trash: (cursor?: string) =>
     json<{ notes: TrashedNote[]; nextCursor: string | null }>(

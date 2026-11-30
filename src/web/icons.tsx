@@ -269,3 +269,25 @@ export function IconRows(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconPin(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 17} class={props.class}>
+      <path d="M12 16v5" />
+      <path d="M8 3h8" />
+      <path d="M9.5 3v5.5L6 13v3h12v-3l-3.5-4.5V3" />
+    </Svg>
+  );
+}
+
+export function IconUnpin(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 17} class={props.class}>
+      <path d="M12 16v5" />
+      <path d="M8 3h8" />
+      <path d="M14.5 3v5.5L18 13v3H8" />
+      <path d="M9.5 3v2.5M8.2 10.2 6 13v3" />
+      <path d="m3 3 18 18" />
+    </Svg>
+  );
+}

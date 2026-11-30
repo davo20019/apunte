@@ -4,7 +4,7 @@ import type { NoteSummary } from "../../server/types.js";
 import { api, errorText } from "../api.js";
 import { cardSource, type PreviewLine, previewLines } from "../card-preview.js";
 import { folderName, parentFolder, pathBelow } from "../folders.js";
-import { IconClear, IconLock, IconSearch, IconSparkle } from "../icons.js";
+import { IconClear, IconLock, IconPin, IconSearch, IconSparkle } from "../icons.js";
 import { dismissInstallTip, install, installWay, showInstallTip } from "../install.js";
 import { listLayout } from "../layout.js";
 import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
@@ -23,6 +23,8 @@ function parentHref(folder: string): string {
 
 interface ListProps {
   notes: NoteSummary[];
+  /** Pinned notes, shown first under "Pinned"; empty while searching. */
+  pinned: NoteSummary[];
   /** The folder on screen (with the folders below it), or null for every note. */
   folder: string | null;
   activeId: string | null;
@@ -31,6 +33,8 @@ interface ListProps {
   hasMore: boolean;
   onQueryChange: (q: string) => void;
   onLoadMore: () => void;
+  /** Runs the search on screen across every note, from inside a folder. */
+  onSearchAll: () => void;
   /** The plan ended: notes can be read but not written. */
   lapsed?: boolean;
 }
@@ -169,6 +173,14 @@ function LockMark() {
   );
 }
 
+function PinMark() {
+  return (
+    <span class="pin-mark" role="img" aria-label="Pinned" title="Pinned">
+      <IconPin size={13} />
+    </span>
+  );
+}
+
 function AgentMark() {
   return (
     <span
@@ -216,8 +228,27 @@ function PreviewRow({ line }: { line: PreviewLine }) {
   return <div class={line.kind === "heading" ? "pl pl-heading" : "pl"}>{line.text}</div>;
 }
 
-interface NoteGridProps {
+/** A run of notes under an optional label ("Pinned", "Others"), and its first note's index. */
+interface Section {
+  label: string | null;
   notes: NoteSummary[];
+  offset: number;
+}
+
+/** Pinned notes first, then the rest under "Others"; one unlabelled run when nothing is pinned. */
+function sectionsOf(pinned: NoteSummary[], notes: NoteSummary[]): Section[] {
+  if (pinned.length === 0) return [{ label: null, notes, offset: 0 }];
+  const sections: Section[] = [{ label: "Pinned", notes: pinned, offset: 0 }];
+  if (notes.length > 0) sections.push({ label: "Others", notes, offset: pinned.length });
+  return sections;
+}
+
+function SectionLabel({ label }: { label: string }) {
+  return <h2 class="list-section-label">{label}</h2>;
+}
+
+interface NoteGridProps {
+  sections: Section[];
   folder: string | null;
   activeId: string | null;
   hasMore: boolean;
@@ -228,7 +259,7 @@ interface NoteGridProps {
 
 /** The notes as cards in balanced columns, newest first along the top. */
 function NoteGrid({
-  notes,
+  sections,
   folder,
   activeId,
   hasMore,
@@ -267,64 +298,135 @@ function NoteGrid({
     return () => el.removeEventListener("keydown", onKeyDown);
   }, [gridRef, onKeyDown]);
 
-  const cards = useMemo(() => notes.map((note) => previewLines(cardSource(note))), [notes]);
-
-  // Each card goes to the shortest column so far, by a rough height in lines.
-  const columns: number[][] = Array.from({ length: cols }, () => []);
-  const heights = new Array<number>(cols).fill(0);
-  cards.forEach((card, i) => {
-    let shortest = 0;
-    for (let c = 1; c < cols; c++) if ((heights[c] ?? 0) < (heights[shortest] ?? 0)) shortest = c;
-    columns[shortest]?.push(i);
-    const title = notes[i]?.title ?? "";
-    heights[shortest] =
-      (heights[shortest] ?? 0) + 3 + (title.length > 22 ? 1 : 0) + card.lines.length;
-  });
+  const cards = useMemo(
+    () => sections.map((sec) => sec.notes.map((note) => previewLines(cardSource(note)))),
+    [sections],
+  );
 
   return (
     <div ref={gridRef as RefObject<HTMLDivElement>} class="note-grid">
-      <div class="card-cols">
-        {columns.map((col, c) => (
-          <ul class="card-col" key={c}>
-            {col.map((i) => {
-              const note = notes[i];
-              const card = cards[i];
-              if (!note || !card) return null;
-              const path = pathBelow(note.path, folder);
-              return (
-                <li key={note.id}>
-                  <a
-                    class="note-card"
-                    href={`/n/${note.id}`}
-                    data-i={i}
-                    aria-current={activeId === note.id ? "page" : undefined}
-                    onClick={openNote(note.id)}
-                  >
-                    <div class="note-card-title">
-                      {note.locked && <LockMark />}
-                      {note.title}
-                    </div>
-                    {card.lines.length > 0 && (
-                      <div class="note-card-body" data-more={card.more || undefined}>
-                        {card.lines.map((line, n) => (
-                          <PreviewRow key={n} line={line} />
-                        ))}
-                      </div>
-                    )}
-                    <div class="note-card-meta">
-                      <span class="note-card-path">{path}</span>
-                      {note.updatedBy !== "owner" && <AgentMark />}
-                      <span>{formatRelativeTime(note.updatedAt)}</span>
-                    </div>
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
-        ))}
-      </div>
+      {sections.map((sec, s) => {
+        const secCards = cards[s] ?? [];
+        // Each card goes to the shortest column so far, by a rough height in lines.
+        const columns: number[][] = Array.from({ length: cols }, () => []);
+        const heights = new Array<number>(cols).fill(0);
+        secCards.forEach((card, i) => {
+          let shortest = 0;
+          for (let c = 1; c < cols; c++)
+            if ((heights[c] ?? 0) < (heights[shortest] ?? 0)) shortest = c;
+          columns[shortest]?.push(i);
+          const title = sec.notes[i]?.title ?? "";
+          heights[shortest] =
+            (heights[shortest] ?? 0) + 3 + (title.length > 22 ? 1 : 0) + card.lines.length;
+        });
+        return (
+          <div class="card-section" key={sec.label ?? "all"}>
+            {sec.label && <SectionLabel label={sec.label} />}
+            <div class="card-cols">
+              {columns.map((col, c) => (
+                <ul class="card-col" key={c}>
+                  {col.map((i) => {
+                    const note = sec.notes[i];
+                    const card = secCards[i];
+                    if (!note || !card) return null;
+                    const path = pathBelow(note.path, folder);
+                    return (
+                      <li key={note.id}>
+                        <a
+                          class="note-card"
+                          href={`/n/${note.id}`}
+                          data-i={sec.offset + i}
+                          aria-current={activeId === note.id ? "page" : undefined}
+                          onClick={openNote(note.id)}
+                        >
+                          <div class="note-card-title">
+                            {note.locked && <LockMark />}
+                            {note.title}
+                          </div>
+                          {card.lines.length > 0 && (
+                            <div class="note-card-body" data-more={card.more || undefined}>
+                              {card.lines.map((line, n) => (
+                                <PreviewRow key={n} line={line} />
+                              ))}
+                            </div>
+                          )}
+                          <div class="note-card-meta">
+                            <span class="note-card-path">{path}</span>
+                            {note.pinnedAt ? <PinMark /> : null}
+                            {note.updatedBy !== "owner" && <AgentMark />}
+                            <span>{formatRelativeTime(note.updatedAt)}</span>
+                          </div>
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ))}
+            </div>
+          </div>
+        );
+      })}
       {hasMore && <div ref={sentinelRef} class="load-more-sentinel" />}
     </div>
+  );
+}
+
+function NoteRow({
+  note,
+  index,
+  folder,
+  activeId,
+}: {
+  note: NoteSummary;
+  index: number;
+  folder: string | null;
+  activeId: string | null;
+}) {
+  const path = pathBelow(note.path, folder);
+  const snippet = !note.locked && note.snippet ? note.snippet : "";
+  // With nothing to show under it, the title may take the second line.
+  const titleOnly = !path && !snippet;
+  return (
+    <li class="note-list-item">
+      <a
+        class={titleOnly ? "note-row title-only" : "note-row"}
+        href={`/n/${note.id}`}
+        data-i={index}
+        aria-current={activeId === note.id ? "page" : undefined}
+        onClick={openNote(note.id)}
+      >
+        <div class="note-row-top">
+          <span class="note-row-title">
+            {note.locked && <LockMark />}
+            {note.title}
+          </span>
+          <span class="note-row-meta">
+            {note.pinnedAt ? <PinMark /> : null}
+            {note.updatedBy !== "owner" && <AgentMark />}
+            <span>{formatRelativeTime(note.updatedAt)}</span>
+          </span>
+        </div>
+        {!titleOnly && (
+          <div class="note-row-sub">
+            {path ? (
+              <>
+                <span class="note-row-path">{path}</span>
+                {snippet ? ` · ${snippet}` : ""}
+              </>
+            ) : (
+              snippet
+            )}
+          </div>
+        )}
+      </a>
+    </li>
+  );
+}
+
+/** A device with a mouse or trackpad, where the keyboard shortcut is worth naming. */
+function hasFinePointer(): boolean {
+  return (
+    typeof matchMedia === "function" && matchMedia("(hover: hover) and (pointer: fine)").matches
   );
 }
 
@@ -333,6 +435,7 @@ export const focusSearchNext = { value: false };
 
 export function List({
   notes,
+  pinned,
   folder,
   activeId,
   query,
@@ -340,12 +443,16 @@ export function List({
   hasMore,
   onQueryChange,
   onLoadMore,
+  onSearchAll,
   lapsed,
 }: ListProps) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLElement>(null);
   const grid = listLayout.value === "grid";
+  const sections = useMemo(() => sectionsOf(pinned, notes), [pinned, notes]);
+  const empty = notes.length === 0 && pinned.length === 0;
+  const searched = query.trim();
 
   useEffect(() => {
     if (!focusSearchNext.value) return;
@@ -378,7 +485,13 @@ export function List({
         searchRef.current?.select();
         return;
       }
-      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "n") {
+      // By key position too: on a Mac, Option+N types a dead key, not "n".
+      if (
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        (e.code === "KeyN" || e.key.toLowerCase() === "n")
+      ) {
         e.preventDefault();
         if (!lapsed) navigate("/new");
         return;
@@ -401,7 +514,7 @@ export function List({
       } else {
         searchRef.current?.blur();
       }
-    } else if (e.key === "ArrowDown" && notes.length > 0) {
+    } else if (e.key === "ArrowDown" && !empty) {
       e.preventDefault();
       noteLinks(listRef.current)[0]?.focus();
     }
@@ -479,19 +592,37 @@ export function List({
       {lapsed && <RenewBanner />}
       {passkeyOffer.value ? <PasskeyBanner /> : !lapsed && showInstallTip() && <InstallBanner />}
 
-      {notes.length === 0 ? (
+      {empty ? (
         <div class="list-empty">
-          {loading
-            ? "Loading…"
-            : query.trim()
-              ? "No matching notes."
-              : folder
-                ? "No notes in this folder."
-                : "No notes yet."}
+          {loading ? (
+            "Loading…"
+          ) : searched ? (
+            <>
+              <p class="list-empty-line">No notes match “{searched}”</p>
+              {folder && (
+                <button type="button" class="btn text-accent" onClick={onSearchAll}>
+                  Search all folders
+                </button>
+              )}
+            </>
+          ) : folder ? (
+            "No notes in this folder."
+          ) : (
+            <>
+              <p class="list-empty-line">No notes yet.</p>
+              {!lapsed && (
+                <p class="list-empty-line list-empty-hint">
+                  {hasFinePointer()
+                    ? "Press + or Alt+N to write your first note."
+                    : "Tap + to write your first note."}
+                </p>
+              )}
+            </>
+          )}
         </div>
       ) : grid ? (
         <NoteGrid
-          notes={notes}
+          sections={sections}
           folder={folder}
           activeId={activeId}
           hasMore={hasMore}
@@ -505,42 +636,22 @@ export function List({
           class="note-list"
           onKeyDown={handleListKeyDown}
         >
-          {notes.map((note, i) => {
-            const isAgent = note.updatedBy !== "owner";
-            const path = pathBelow(note.path, folder);
-            return (
-              <li class="note-list-item" key={note.id}>
-                <a
-                  class="note-row"
-                  href={`/n/${note.id}`}
-                  data-i={i}
-                  aria-current={activeId === note.id ? "page" : undefined}
-                  onClick={openNote(note.id)}
-                >
-                  <div class="note-row-top">
-                    <span class="note-row-title">
-                      {note.locked && <LockMark />}
-                      {note.title}
-                    </span>
-                    <span class="note-row-meta">
-                      {isAgent && <AgentMark />}
-                      <span>{formatRelativeTime(note.updatedAt)}</span>
-                    </span>
-                  </div>
-                  <div class="note-row-sub">
-                    {path ? (
-                      <>
-                        <span class="note-row-path">{path}</span>
-                        {!note.locked && note.snippet ? ` · ${note.snippet}` : ""}
-                      </>
-                    ) : (
-                      (!note.locked && note.snippet) || "\u00A0"
-                    )}
-                  </div>
-                </a>
+          {sections.map((sec) => [
+            sec.label ? (
+              <li class="list-section" key={`label-${sec.label}`}>
+                <SectionLabel label={sec.label} />
               </li>
-            );
-          })}
+            ) : null,
+            ...sec.notes.map((note, i) => (
+              <NoteRow
+                key={note.id}
+                note={note}
+                index={sec.offset + i}
+                folder={folder}
+                activeId={activeId}
+              />
+            )),
+          ])}
           {hasMore && (
             <li>
               <div ref={sentinelRef} class="load-more-sentinel" />

@@ -163,7 +163,7 @@ test("locked notes end-to-end: PRF passkey, password/recovery, leak checks, tras
 
   const search = page.getByLabel("Search notes");
   await search.fill("hunter2");
-  await expect(page.getByText("No matching notes.")).toBeVisible();
+  await expect(page.getByText("No notes match “hunter2”")).toBeVisible();
   await search.fill("Bitmart");
   await expect(lockedRow).toBeVisible();
   await search.fill("");

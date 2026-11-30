@@ -2,6 +2,7 @@ import { del, get, set } from "idb-keyval";
 import type { Note, NoteSummary } from "../server/types.js";
 
 const listKey = "apunte:list";
+const pinnedKey = "apunte:pinned";
 const foldersKey = "apunte:folders";
 const indexKey = "apunte:notes";
 const noteKey = (id: string) => `apunte:note:${id}`;
@@ -21,12 +22,25 @@ export async function getCachedList(): Promise<NoteSummary[] | null> {
   }
 }
 
-export async function setCachedList(n: NoteSummary[]): Promise<void> {
+/** The pinned notes of All notes, kept like the list. */
+export async function getCachedPinned(): Promise<NoteSummary[] | null> {
+  try {
+    return (await get<NoteSummary[]>(pinnedKey)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedPinned(n: NoteSummary[]): Promise<void> {
+  return setCachedList(n, pinnedKey);
+}
+
+export async function setCachedList(n: NoteSummary[], key = listKey): Promise<void> {
   try {
     const sanitized = n.map((s) =>
       s.locked && (s.snippet || s.preview) ? { ...s, snippet: "", preview: "" } : s,
     );
-    await set(listKey, sanitized);
+    await set(key, sanitized);
     const lockedIds = new Set(sanitized.filter((s) => s.locked).map((s) => s.id));
     if (lockedIds.size > 0) {
       await mutate(async () => {
@@ -104,6 +118,7 @@ export function clearCache(): Promise<void> {
     for (const id of ids) await del(noteKey(id));
     await del(indexKey);
     await del(listKey);
+    await del(pinnedKey);
     await del(foldersKey);
   });
 }

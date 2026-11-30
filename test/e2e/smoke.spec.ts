@@ -40,6 +40,8 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(page.getByLabel("Setup code")).toHaveValue("test-setup");
   await page.getByRole("button", { name: "Create passkey" }).click();
   await expect(page.getByText("No notes yet.")).toBeVisible();
+  // With a mouse, the shortcut is named; on a touch screen, the button.
+  await expect(page.getByText("Press + or Alt+N to write your first note.")).toBeVisible();
 
   // 2. Tap +, type "# Hello\nworld", see "Saved".
   await page.getByRole("button", { name: "New note" }).click();
@@ -82,7 +84,8 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await search.fill("wor");
   await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
   await search.fill("zzz");
-  await expect(page.getByText("No matching notes.")).toBeVisible();
+  await expect(page.getByText("No notes match “zzz”")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search all folders" })).toHaveCount(0);
   await search.fill("");
   await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
 
@@ -388,11 +391,32 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
 
-  // Search from inside a folder looks through every note.
+  // Search inside a folder looks in that folder; "Search all folders" runs it on every note.
   await page.goto("/?folder=Work");
+  await page.getByLabel("Search notes").fill("Inside");
+  await expect(page.locator(".note-row-title", { hasText: "Inside" })).toBeVisible();
   await page.getByLabel("Search notes").fill("Soup");
-  await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
+  await expect(page.getByText("No notes match “Soup”")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Work" })).toBeVisible();
+  await page.getByRole("button", { name: "Search all folders" }).click();
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Apuntes" })).toBeVisible();
+  await expect(page.getByLabel("Search notes")).toHaveValue("Soup");
+  await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
+  // Opening a folder starts a new list there.
+  await page.getByRole("tab", { name: "Folders" }).click();
+  await rows.locator(".folder-name").getByText("Ideas", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Ideas" })).toBeVisible();
+  await expect(page.getByLabel("Search notes")).toHaveValue("");
+  await page.getByLabel("Search notes").fill("zzz");
+  await expect(page.getByText("No notes match “zzz”")).toBeVisible();
+  await page.getByLabel("Search notes").fill("");
+  await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
+  // A folder with nothing in it says so.
+  await page.goto("/?folder=Nowhere");
+  await expect(page.getByText("No notes in this folder.")).toBeVisible();
+  await page.getByRole("button", { name: "Folders", exact: true }).click();
+  await page.getByRole("tab", { name: "All notes" }).click();
 
   // 15. Delete asks nothing: the note goes at once, and Undo, above the New note button,
   // brings it back and opens it.
@@ -544,4 +568,90 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(page.locator(".note-row-title", { hasText: "Shopping" }).first()).toBeVisible();
   await page.reload();
   await expect(page.locator(".note-row-title", { hasText: "Shopping" }).first()).toBeVisible();
+
+  // 17. A checklist note reads as its progress in the list.
+  await expect(
+    page.locator(".note-row", { has: page.locator(".note-row-title", { hasText: /^Shopping$/ }) }),
+  ).toContainText("1 of 2 done · milk, milk");
+
+  // 18. A note with only a title lets it wrap onto the second line.
+  const longTitle = "A note with only a title, long enough to need a second line on a phone";
+  await page.getByRole("button", { name: "New note" }).click();
+  await editor.fill(`# ${longTitle}`);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.getByRole("button", { name: "Back to list" }).click();
+  const titleOnly = page.locator(".note-row", { hasText: longTitle });
+  await expect(titleOnly).toHaveClass(/title-only/);
+  await expect(titleOnly.locator(".note-row-sub")).toHaveCount(0);
+  const titleBox = await titleOnly.locator(".note-row-title").boundingBox();
+  expect(titleBox?.height ?? 0).toBeGreaterThan(30);
+
+  // 19. Pin to top: the note leads a Pinned group, above Others, in the list and the grid,
+  // in its folders too; search ignores it; Unpin puts it back.
+  const sectionLabels = page.locator(".list-section-label");
+  await expect(sectionLabels).toHaveCount(0);
+  await page.locator(".note-row", { hasText: "Hello" }).click();
+  await expect(editor).toHaveValue(/^# Hello/);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Pin to top" }).click();
+  await expect
+    .poll(async () => (await (await page.request.get(helloUrl)).json()).pinnedAt, {
+      timeout: 5000,
+    })
+    .toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(sectionLabels).toHaveText(["Pinned", "Others"]);
+  await expect(page.locator(".note-row").first()).toContainText("Hello");
+  await expect(
+    page.locator(".note-row", { hasText: "Hello" }).getByRole("img", { name: "Pinned" }),
+  ).toBeVisible();
+  await expect(page.locator(".note-row", { hasText: "Hello" })).toHaveCount(1);
+  await page.reload();
+  await expect(sectionLabels).toHaveText(["Pinned", "Others"]);
+  await expect(page.locator(".note-row").first()).toContainText("Hello");
+
+  await page.getByRole("button", { name: "Show as grid" }).click();
+  await expect(sectionLabels).toHaveText(["Pinned", "Others"]);
+  const pinnedCards = page.locator(".card-section").first().locator(".note-card");
+  await expect(pinnedCards).toHaveCount(1);
+  await expect(pinnedCards.first()).toContainText("Hello");
+  await expect(pinnedCards.first().getByRole("img", { name: "Pinned" })).toBeVisible();
+  await page.goto("/?folder=Work");
+  await expect(sectionLabels).toHaveText(["Pinned", "Others"]);
+  await expect(pinnedCards).toHaveCount(1);
+  await expect(page.locator(".note-card")).toHaveCount(inWork + 1);
+  await page.getByRole("button", { name: "Show as list" }).click();
+
+  await page.goto("/");
+  await page.getByLabel("Search notes").fill("Hello");
+  await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
+  await expect(sectionLabels).toHaveCount(0);
+  await page.getByLabel("Search notes").fill("");
+  await expect(sectionLabels).toHaveText(["Pinned", "Others"]);
+
+  await page.locator(".note-row", { hasText: "Hello" }).click();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Unpin" }).click();
+  await expect
+    .poll(async () => (await (await page.request.get(helloUrl)).json()).pinnedAt, {
+      timeout: 5000,
+    })
+    .toBeNull();
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await expect(page.locator(".note-row", { hasText: "Hello" })).toBeVisible();
+  await expect(sectionLabels).toHaveCount(0);
+
+  // 20. Settings keeps agent tokens on its Advanced page.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("button", { name: "Create agent token" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Advanced" }).click();
+  await expect(page).toHaveURL(/\/settings\/advanced$/);
+  await page.getByRole("button", { name: "Create agent token" }).click();
+  await page.getByLabel("Token name").fill("Laptop agent");
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByText("Copy this token now — it won’t be shown again.")).toBeVisible();
+  await expect(page.getByText("Laptop agent")).toBeVisible();
+  await page.getByRole("button", { name: "Back to settings" }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 });

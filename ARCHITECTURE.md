@@ -98,6 +98,8 @@ Saving sends the version the writer last saw. If someone else saved in between â
 
 A note can sit in a folder: its `path`, like `Projects/Ideas`. Folders are not stored on their own; they are the distinct paths, so a folder exists while a note is in it. The server normalizes every path it stores.
 
+A note can be pinned to the top of its lists (`PUT /api/notes/:id/pin`, by the person or a write token). Pinning sets `pinned_at` and changes neither the version nor the date. The app asks for the pinned notes on their own (`?pinned=1`, up to 100, newest pin first) and for the rest page by page (`?pinned=0`); without the parameter, and in a search, pinning makes no difference. A deleted note keeps its pin, so restoring it brings the pin back.
+
 Deleting is soft: the note gets a `deleted_at` and leaves every list, search, export and agent tool. For 30 days it sits in Recently deleted (`/api/trash`), where the person can read it and restore it (`POST /api/notes/:id/restore`, which bumps the version so other devices pick it up). Only a session reaches it; tokens never see or restore deleted notes. A deleted note does not count toward the note limit, so restoring one checks the limit again.
 
 The person can also erase notes from Recently deleted at once, one (`DELETE /api/trash/:id`) or all (`DELETE /api/trash`, 500 per statement), even on an ended plan; only notes already deleted, whatever their age.
@@ -131,7 +133,7 @@ A session is an HttpOnly cookie. Requests that change something must come from t
 
 ### Agents
 
-Each user creates tokens in settings. A token is read-only or read-write, is shown once, and can be revoked. Only its hash is stored.
+Each user creates tokens in Settings â†’ Advanced. A token is read-only or read-write, is shown once, and can be revoked. Only its hash is stored.
 
 A token works on two doors with the same rules:
 

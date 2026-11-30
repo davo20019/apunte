@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Note, NoteSummary } from "../server/types.js";
 import { bodyPreview } from "../shared/plain.js";
+import { makeSnippet } from "../shared/snippet.js";
 import { api, errorText, type MeAccount, type MeResponse } from "./api.js";
-import { getCachedList, setCachedList, setCachedNote } from "./cache.js";
+import {
+  getCachedList,
+  getCachedPinned,
+  setCachedList,
+  setCachedNote,
+  setCachedPinned,
+} from "./cache.js";
 import { clearDraft, markStarted, saveDraft } from "./drafts.js";
 import { inFolder, setNewNoteFolder } from "./folders.js";
 import { IconMark, IconPlus } from "./icons.js";
 import { clearLockSession, initLockLifecycle, refreshLockState } from "./lock-session.js";
 import { passkeyOffer } from "./passkey.js";
+import { placeNote } from "./pins.js";
 import { listFolder, listHref, navigate, type Route, route } from "./router.js";
 import { resumeDrafts } from "./saver.js";
 import { Editor } from "./screens/Editor.js";
@@ -56,32 +64,24 @@ function isHostedScreen(screen: Route["screen"]): boolean {
 
 function noteToSummary(note: Note): NoteSummary {
   const locked = note.locked !== null;
-  const lines = locked ? [] : note.body.split(/\r?\n/);
-  const titleIdx = lines.findIndex((l) => l.trim().length > 0);
-  const snippet =
-    locked || titleIdx === -1
-      ? ""
-      : lines
-          .slice(titleIdx + 1)
-          .join(" ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 120);
   return {
     id: note.id,
     title: note.title,
     path: note.path,
     updatedAt: note.updatedAt,
     updatedBy: note.updatedBy,
-    snippet,
+    snippet: locked ? "" : makeSnippet(note.body),
     preview: locked ? "" : bodyPreview(note.body),
     locked,
+    pinnedAt: note.pinnedAt ?? null,
   };
 }
 
 type ImportScreen = typeof import("./screens/Import.js").Import;
 type FoldersScreen = typeof import("./screens/Folders.js").Folders;
 type TrashScreen = typeof import("./screens/Trash.js").Trash;
+
+const NO_NOTES: NoteSummary[] = [];
 
 const keepIn = (folder: string | null) => (list: NoteSummary[]) =>
   folder ? list.filter((n) => inFolder(n.path, folder)) : list;
@@ -100,6 +100,8 @@ export function App() {
   });
   const lapsed = auth.hosted && auth.account?.state === "lapsed";
   const [notes, setNotes] = useState<NoteSummary[]>([]);
+  // Pinned notes, shown above the rest; a search ignores them.
+  const [pinned, setPinned] = useState<NoteSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [loadingList, setLoadingList] = useState(false);
@@ -114,6 +116,10 @@ export function App() {
   folderRef.current = folder;
   const queryRef = useRef(query);
   queryRef.current = query;
+  const hasMoreRef = useRef(false);
+  hasMoreRef.current = nextCursor !== null;
+  // Set by "Search all folders": the next folder change keeps the search.
+  const keepQueryRef = useRef(false);
 
   const fetchList = useCallback(async (q: string): Promise<NoteSummary[]> => {
     const seq = ++listSeqRef.current;
@@ -121,24 +127,32 @@ export function App() {
     setLoadingList(true);
     try {
       const trimmed = q.trim();
-      // Search covers every note; only the plain list is limited to a folder.
-      const res = await api.list(
-        trimmed || undefined,
-        undefined,
-        trimmed ? undefined : (inside ?? undefined),
-      );
+      // Inside a folder, the list and search cover that folder and the ones below it.
+      // The plain list comes in two parts: the pinned notes, then the rest page by page.
+      const [res, pins] = await Promise.all([
+        api.list(
+          trimmed || undefined,
+          undefined,
+          inside ?? undefined,
+          trimmed ? undefined : "exclude",
+        ),
+        trimmed ? null : api.list(undefined, undefined, inside ?? undefined, "only"),
+      ]);
       if (seq !== listSeqRef.current) return [];
       shownRef.current++;
+      const all = [...(pins?.notes ?? []), ...res.notes];
       // Purge any stale local drafts for notes locked elsewhere.
-      for (const summary of res.notes) {
+      for (const summary of all) {
         if (summary.locked) clearDraft(summary.id);
       }
       setNotes(res.notes);
+      if (pins) setPinned(pins.notes);
       setNextCursor(res.nextCursor);
       if (!trimmed && !inside) {
         void setCachedList(res.notes);
+        if (pins) void setCachedPinned(pins.notes);
       }
-      return res.notes;
+      return all;
     } catch {
       // Keep cached list visible if offline.
       return [];
@@ -163,9 +177,10 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     // Render cached list immediately before network auth check.
-    void getCachedList().then((cached) => {
-      if (!cancelled && cached && shownRef.current === 0)
-        setNotes(keepIn(folderRef.current)(cached));
+    void Promise.all([getCachedList(), getCachedPinned()]).then(([cached, pins]) => {
+      if (cancelled || shownRef.current !== 0) return;
+      if (cached) setNotes(keepIn(folderRef.current)(cached));
+      if (pins) setPinned(keepIn(folderRef.current)(pins));
     });
 
     void api
@@ -214,15 +229,22 @@ export function App() {
   useEffect(() => {
     if (shownFolderRef.current === folder) return;
     shownFolderRef.current = folder;
-    // A search already covers every note, and its own timer fetches it.
-    if (!signedIn || queryRef.current.trim()) return;
+    const keepQuery = keepQueryRef.current;
+    keepQueryRef.current = false;
+    if (!signedIn) return;
     setNextCursor(null);
+    // "Search all folders" runs the same search here; any other move starts a new list.
+    if (keepQuery && queryRef.current.trim()) {
+      void fetchList(queryRef.current);
+      return;
+    }
+    if (queryRef.current) setQuery("");
     const shown = shownRef.current;
     void fetchList("");
-    void getCachedList().then((cached) => {
-      if (cached && shown === shownRef.current && folder === folderRef.current) {
-        setNotes(keepIn(folder)(cached));
-      }
+    void Promise.all([getCachedList(), getCachedPinned()]).then(([cached, pins]) => {
+      if (shown !== shownRef.current || folder !== folderRef.current) return;
+      if (cached) setNotes(keepIn(folder)(cached));
+      if (pins) setPinned(keepIn(folder)(pins));
     });
   }, [folder, signedIn, fetchList]);
 
@@ -300,13 +322,17 @@ export function App() {
 
   function handleQueryChange(next: string) {
     setQuery(next);
-    // Search looks through every note, so it leaves the folder.
-    if (next.trim() && listFolder.value) navigate("/");
     clearTimeout(searchTimerRef.current);
     searchTimerRef.current = setTimeout(() => {
       void fetchList(next);
     }, 150);
   }
+
+  // From a search inside a folder: the same search, in every note.
+  const handleSearchAll = useCallback(() => {
+    keepQueryRef.current = true;
+    navigate("/");
+  }, []);
 
   const handleLoadMore = useCallback(async () => {
     if (!nextCursor || loadingMoreRef.current) return;
@@ -318,7 +344,8 @@ export function App() {
       const res = await api.list(
         trimmed || undefined,
         nextCursor,
-        trimmed ? undefined : (inside ?? undefined),
+        inside ?? undefined,
+        trimmed ? undefined : "exclude",
       );
       if (seq !== listSeqRef.current) return;
       setNotes((prev) => {
@@ -341,11 +368,15 @@ export function App() {
       }
       const summary = noteToSummary(note);
       const inside = folderRef.current;
+      // A note moved out of the folder on screen leaves its list; a pinned one goes up top.
+      const opts = { fits: !inside || inFolder(note.path, inside), hasMore: hasMoreRef.current };
+      setPinned((prev) => {
+        const next = placeNote({ pinned: prev, notes: [] }, summary, opts).pinned;
+        if (!inside) void setCachedPinned(next);
+        return next;
+      });
       setNotes((prev) => {
-        const rest = prev.filter((n) => n.id !== note.id);
-        // A note moved out of the folder on screen leaves its list.
-        if (inside && !inFolder(note.path, inside)) return rest;
-        const next = [summary, ...rest];
+        const next = placeNote({ pinned: [], notes: prev }, summary, opts).notes;
         if (!inside) void setCachedList(next);
         return next;
       });
@@ -376,15 +407,30 @@ export function App() {
 
   const handleNoteDeleted = useCallback(
     (id: string) => {
+      const cache = !query.trim() && !folderRef.current;
       setNotes((prev) => {
         const next = prev.filter((n) => n.id !== id);
-        if (!query.trim() && !folderRef.current) void setCachedList(next);
+        if (cache) void setCachedList(next);
+        return next;
+      });
+      setPinned((prev) => {
+        const next = prev.filter((n) => n.id !== id);
+        if (cache) void setCachedPinned(next);
         return next;
       });
       showToast("Moved to Recently deleted", { label: "Undo", run: () => void undoDelete(id) });
     },
     [query, undoDelete],
   );
+
+  // A search shows one flat list. Otherwise a pinned note shows once, up top, even while
+  // the last search's results are still on screen.
+  const shownPins = query.trim() ? NO_NOTES : pinned;
+  const listed = useMemo(() => {
+    if (shownPins.length === 0) return notes;
+    const ids = new Set(shownPins.map((n) => n.id));
+    return notes.filter((n) => !ids.has(n.id));
+  }, [notes, shownPins]);
 
   if (isHostedScreen(current.screen)) {
     // Wait for /me: these screens exist only in hosted mode, and each link is used once.
@@ -464,7 +510,8 @@ export function App() {
         )
       ) : (
         <List
-          notes={notes}
+          notes={listed}
+          pinned={shownPins}
           folder={folder}
           activeId={activeId}
           query={query}
@@ -472,6 +519,7 @@ export function App() {
           hasMore={nextCursor !== null}
           onQueryChange={handleQueryChange}
           onLoadMore={handleLoadMore}
+          onSearchAll={handleSearchAll}
           lapsed={lapsed}
         />
       )}
@@ -493,6 +541,7 @@ export function App() {
         )
       ) : current.screen === "settings" ? (
         <Settings
+          advanced={current.advanced === true}
           account={auth.hosted ? auth.account : undefined}
           onLockReset={() => void fetchList("")}
           onSignedOut={() => {
@@ -505,6 +554,7 @@ export function App() {
               account: undefined,
             }));
             setNotes([]);
+            setPinned([]);
             passkeyOffer.value = false;
             navigate("/login", { replace: true });
           }}

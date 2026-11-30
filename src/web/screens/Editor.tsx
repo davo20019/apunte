@@ -39,9 +39,11 @@ import {
   IconList,
   IconLock,
   IconMore,
+  IconPin,
   IconSparkle,
   IconTrash,
   IconUnlock,
+  IconUnpin,
 } from "../icons.js";
 import {
   clearEncryptedDirty,
@@ -143,6 +145,7 @@ export function Editor({
   // The same folder, for the label in the top bar.
   const [folder, setFolder] = useState<string | null>(null);
   const [dates, setDates] = useState<{ created: number; updated: number } | null>(null);
+  const [pinnedAt, setPinnedAt] = useState<number | null>(null);
   const setPath = (path: string | null) => {
     pathRef.current = path;
     setFolder(path);
@@ -220,6 +223,7 @@ export function Editor({
               setPath(res.note.path);
               setAgentTag(res.note.updatedBy !== "owner" ? res.note.updatedBy : null);
               setDates({ created: res.note.createdAt, updated: res.note.updatedAt });
+              setPinnedAt(res.note.pinnedAt ?? null);
               onSavedRef.current(res.note);
             } else if (targetId !== noteId) {
               onConflictCreatedRef.current(targetId);
@@ -235,6 +239,7 @@ export function Editor({
             setPath(res.note.path);
             setAgentTag(res.note.updatedBy !== "owner" ? res.note.updatedBy : null);
             setDates({ created: res.note.createdAt, updated: res.note.updatedAt });
+            setPinnedAt(res.note.pinnedAt ?? null);
             onSavedRef.current(res.note);
           } else if (targetId !== noteId) {
             onConflictCreatedRef.current(targetId);
@@ -265,6 +270,7 @@ export function Editor({
         void setCachedNote(server);
         setAgentTag(server.updatedBy !== "owner" ? server.updatedBy : null);
         setDates({ created: server.createdAt, updated: server.updatedAt });
+        setPinnedAt(server.pinnedAt ?? null);
         setConflict(copy);
         onSavedRef.current(server);
         if (server.locked !== null) {
@@ -415,6 +421,7 @@ export function Editor({
     setLimit(null);
     setAgentTag(null);
     setDates(null);
+    setPinnedAt(null);
 
     const draft = loadDraft(id);
     // A note just started, or one never saved yet, opens ready to type.
@@ -439,6 +446,7 @@ export function Editor({
           setPath(cached.path);
           setAgentTag(cached.updatedBy !== "owner" ? cached.updatedBy : null);
           setDates({ created: cached.createdAt, updated: cached.updatedAt });
+          setPinnedAt(cached.pinnedAt ?? null);
           if (cached.locked !== null) {
             clearDraft(id);
             envelopeRef.current = cached.locked;
@@ -461,6 +469,7 @@ export function Editor({
           void setCachedNote(remote);
           setAgentTag(remote.updatedBy !== "owner" ? remote.updatedBy : null);
           setDates({ created: remote.createdAt, updated: remote.updatedAt });
+          setPinnedAt(remote.pinnedAt ?? null);
         }
         if (remote.locked !== null) {
           // Always purge stale plaintext drafts when server says note is locked.
@@ -714,6 +723,19 @@ export function Editor({
     if (!MoveView) void import("./MoveDialog.js").then((m) => setMoveView(() => m.MoveDialog));
   }
 
+  // Pinning changes neither the note nor its version, so it goes on its own, even while locked.
+  async function togglePin() {
+    closeMenu();
+    try {
+      const note = await api.pin(id, pinnedAt === null);
+      setPinnedAt(note.pinnedAt ?? null);
+      void setCachedNote(note);
+      onSavedRef.current(note);
+    } catch (err) {
+      setLimit(errorText(err, pinnedAt === null ? "Could not pin note." : "Could not unpin note."));
+    }
+  }
+
   async function handleMove(path: string | null) {
     if (path === pathRef.current) return;
     setPath(path);
@@ -731,6 +753,7 @@ export function Editor({
           latestVersionRef.current = res.note.version;
           void setCachedNote(res.note);
           setDates({ created: res.note.createdAt, updated: res.note.updatedAt });
+          setPinnedAt(res.note.pinnedAt ?? null);
           onSavedRef.current(res.note);
           setStatus("Saved");
         } else {
@@ -858,6 +881,7 @@ export function Editor({
       setDecrypted(true);
       setDirtyLocked(false);
       setDates({ created: res.note.createdAt, updated: res.note.updatedAt });
+      setPinnedAt(res.note.pinnedAt ?? null);
       void setCachedNote(res.note);
       const lockedSaver = buildSaver(id, res.note.version, undefined, true);
       if (typedSince !== null) {
@@ -901,6 +925,7 @@ export function Editor({
       setDecrypted(false);
       setDirtyLocked(false);
       setDates({ created: res.note.createdAt, updated: res.note.updatedAt });
+      setPinnedAt(res.note.pinnedAt ?? null);
       void setCachedNote(res.note);
       buildSaver(id, res.note.version, undefined, false);
       onSavedRef.current(res.note);
@@ -1125,6 +1150,17 @@ export function Editor({
                 aria-labelledby="editor-menu-trigger"
                 onKeyDown={handleMenuKeyDown}
               >
+                {dates && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="menu-item"
+                    onClick={() => void togglePin()}
+                  >
+                    {pinnedAt === null ? <IconPin /> : <IconUnpin />}
+                    <span>{pinnedAt === null ? "Pin to top" : "Unpin"}</span>
+                  </button>
+                )}
                 <button type="button" role="menuitem" class="menu-item" onClick={openMove}>
                   <IconFolder />
                   <span>Move to folder</span>
