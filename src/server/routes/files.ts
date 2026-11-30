@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { isValidFileKey } from "../../shared/file-key.js";
-import { FILE_CAP_BYTES, requireWritable } from "../account.js";
+import { FILE_CAP_BYTES, isMetered, requireWritable } from "../account.js";
 import { requireAuth, requireSession, requireWrite } from "../auth/principal.js";
 import type { Deps, Principal } from "../types.js";
 
@@ -68,7 +68,7 @@ export function filesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
     const { userId } = c.get("principal");
     const user = deps.hosted ? await deps.notes.getUser(userId) : null;
     let available = Infinity;
-    if (user?.plan === "paid") {
+    if (isMetered(user?.plan) && user) {
       const previous = await deps.files.get(userId, key);
       if (previous) await previous.body.cancel();
       available = FILE_CAP_BYTES - user.bytesUsed + (previous?.size ?? 0);

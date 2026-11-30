@@ -8,7 +8,7 @@ import {
 } from "@simplewebauthn/server";
 import { type Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import { accountState, PASSKEY_LIMIT } from "../account.js";
+import { accountState, isMetered, PASSKEY_LIMIT } from "../account.js";
 import { longDate, welcomeEmail } from "../hosted/emails.js";
 import {
   CLAIM_COOKIE,
@@ -325,7 +325,7 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
         registration.email = user.email ?? undefined;
         // Recovery is exempt: someone who lost every passkey must still get back in.
         if (
-          user.plan === "paid" &&
+          isMetered(user.plan) &&
           !registration.recovery &&
           (await deps.notes.listPasskeys(user.id)).length >= PASSKEY_LIMIT
         ) {
@@ -415,7 +415,7 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
       const user = await deps.notes.getUser(userId);
       const limit = firstClaim
         ? 1
-        : user?.plan === "paid" && !registration.recovery
+        : isMetered(user?.plan) && !registration.recovery
           ? PASSKEY_LIMIT
           : null;
       if (limit !== null) {
@@ -439,6 +439,7 @@ export function passkeyRoutes(deps: Deps, verifier: Verifier = defaultVerifier) 
               appUrl: deps.hosted.appUrl,
               priceLabel: deps.hosted.priceLabel,
               renewsOn: user.paidUntil ? longDate(user.paidUntil) : null,
+              free: user.plan === "invited",
             }),
           });
         } catch (error) {

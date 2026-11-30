@@ -5,7 +5,7 @@ import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validatio
 import { Hono } from "hono";
 import { z } from "zod";
 import { normalizeFolder } from "../shared/folder.js";
-import { isWritable, NOTE_LIMIT } from "./account.js";
+import { isMetered, isWritable, NOTE_LIMIT } from "./account.js";
 import { resolveBearer } from "./auth/principal.js";
 import type { Deps, Note, Principal } from "./types.js";
 
@@ -122,7 +122,7 @@ function buildServer(deps: Deps, principal: TokenPrincipal): McpServer {
       if (path === undefined) return fail(BAD_FOLDER);
       if (
         deps.hosted &&
-        (await deps.notes.getUser(userId))?.plan === "paid" &&
+        isMetered((await deps.notes.getUser(userId))?.plan) &&
         (await deps.notes.countNotes(userId)) >= NOTE_LIMIT
       )
         return fail("note_limit");

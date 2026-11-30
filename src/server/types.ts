@@ -88,7 +88,7 @@ export interface Passkey {
 export interface User {
   id: string;
   email: string | null;
-  plan: "owner" | "paid";
+  plan: "owner" | "paid" | "invited";
   status: "active" | "lapsed";
   paidUntil: number | null; // unix ms
   billingCustomerId: string | null;

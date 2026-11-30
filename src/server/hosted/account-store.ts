@@ -20,6 +20,13 @@ export interface AccountStore {
     paidUntil: number;
     now: number;
   }): Promise<User | null>;
+  // A free account the owner invited; null if the email is taken.
+  createInvitedUser(u: { id: string; email: string; now: number }): Promise<User | null>;
+  // Invited accounts, newest first.
+  listInvited(): Promise<User[]>;
+  // Ends an invite for someone who already joined: the account becomes an ordinary lapsed one
+  // (read and export only, renew to write). Does nothing unless the plan is invited.
+  endInvite(userId: string, now: number): Promise<void>;
   findUserByEmail(email: string): Promise<User | null>;
   findUserByCustomer(customerId: string): Promise<User | null>;
   // paid_until = max(old, new); status active; lapsed_at and delete_warned_at cleared.

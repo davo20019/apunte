@@ -66,7 +66,8 @@ const ROUTES: Record<string, "notes" | "files" | "settings" | "public" | "guard"
 // What hosted mode adds on top. Same rule: a route missing here fails the inventory.
 //   account   - acts on the signed-in user's own account and billing, session only
 //   public    - no session; works from a secret in a cookie, a link or a signature
-const HOSTED_ROUTES: Record<string, "account" | "public" | "guard"> = {
+//   owner     - the owner's session only (free accounts by invitation)
+const HOSTED_ROUTES: Record<string, "account" | "public" | "guard" | "owner"> = {
   "POST /api/hosted/checkout": "public",
   "POST /api/hosted/welcome": "public",
   "POST /api/hosted/claim": "public",
@@ -80,6 +81,11 @@ const HOSTED_ROUTES: Record<string, "account" | "public" | "guard"> = {
   "POST /api/hosted/portal": "account",
   "ALL /api/hosted/delete-account": "guard",
   "POST /api/hosted/delete-account": "account",
+  "ALL /api/hosted/invites": "guard",
+  "ALL /api/hosted/invites/*": "guard",
+  "GET /api/hosted/invites": "owner",
+  "POST /api/hosted/invites": "owner",
+  "DELETE /api/hosted/invites/:id": "owner",
 };
 
 // Every MCP tool in mcp.ts.

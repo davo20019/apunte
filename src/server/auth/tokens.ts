@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { requireWritable, TOKEN_LIMIT } from "../account.js";
+import { isMetered, requireWritable, TOKEN_LIMIT } from "../account.js";
 import type { Deps, Principal, Scope } from "../types.js";
 import { requireAuth, requireSession } from "./principal.js";
 
@@ -56,7 +56,7 @@ export function tokenRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
       return c.json({ error: "invalid_scope" }, 400);
     }
 
-    if (deps.hosted && (await deps.notes.getUser(principal.userId))?.plan === "paid") {
+    if (deps.hosted && isMetered((await deps.notes.getUser(principal.userId))?.plan)) {
       const live = (await deps.notes.listTokens(principal.userId)).filter(
         (t) => t.revokedAt === null,
       );

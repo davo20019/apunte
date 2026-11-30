@@ -1,7 +1,7 @@
 import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Scope, TokenInfo } from "../../server/types.js";
-import { ApiError, api, errorText, type MeAccount } from "../api.js";
+import { ApiError, api, errorCode, errorText, type Invite, type MeAccount } from "../api.js";
 import { useBusyGuard } from "../busy.js";
 import { clearCache } from "../cache.js";
 import { clearAllDrafts } from "../drafts.js";
@@ -53,6 +53,7 @@ function formatDate(ts: number | null): string {
 export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
   const paid = account?.plan === "paid";
   const lapsed = account?.state === "lapsed";
+  const invited = account?.plan === "invited";
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [tokens, setTokens] = useState<TokenInfo[]>([]);
@@ -576,18 +577,26 @@ export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
                 <div class="settings-row-title">Storage</div>
                 <div class="settings-row-meta">
                   {formatBytes(account.bytesUsed)}
-                  {paid ? " of 1 GB" : ""}
+                  {paid || invited ? " of 1 GB" : ""}
                 </div>
               </div>
-              {paid && (
+              {invited && (
+                <div class="settings-row">
+                  <div class="settings-row-title">Plan</div>
+                  <div class="settings-row-meta">Free, by invitation</div>
+                </div>
+              )}
+              {(paid || invited) && (
                 <>
-                  <button
-                    type="button"
-                    class="settings-action-row"
-                    onClick={() => void handleBilling()}
-                  >
-                    <span>Manage billing</span>
-                  </button>
+                  {paid && (
+                    <button
+                      type="button"
+                      class="settings-action-row"
+                      onClick={() => void handleBilling()}
+                    >
+                      <span>Manage billing</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     class="settings-action-row danger"
@@ -601,6 +610,8 @@ export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
             </div>
           </section>
         )}
+
+        {account?.plan === "owner" && <InvitesSection />}
 
         <InstallSection />
 
@@ -664,7 +675,7 @@ export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
         </section>
       </div>
 
-      {paid && (
+      {(paid || invited) && (
         <dialog
           ref={deleteDialogRef}
           aria-labelledby="delete-account-title"
@@ -674,8 +685,9 @@ export function Settings({ account, onSignedOut, onLockReset }: SettingsProps) {
             Delete account
           </h1>
           <p class="dialog-body">
-            Delete your account and all notes? Your subscription is cancelled at once, with no
-            refund, and this cannot be undone.
+            {paid
+              ? "Delete your account and all notes? Your subscription is cancelled at once, with no refund, and this cannot be undone."
+              : "Delete your account and all notes? This cannot be undone."}
           </p>
           <form method="dialog" class="dialog-actions">
             <button type="submit" value="cancel" class="btn" autofocus>
@@ -763,6 +775,119 @@ function InstallSection() {
           </div>
         )}
       </div>
+    </section>
+  );
+}
+
+/** The owner gives free accounts to family and friends. Only the owner sees this. */
+function InvitesSection() {
+  const [invites, setInvites] = useState<Invite[] | null>(null);
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    api.listInvites().then(
+      ({ invites }) => setInvites(invites),
+      () => setInvites([]),
+    );
+  }, []);
+
+  async function handleInvite(e: Event) {
+    e.preventDefault();
+    const address = email.trim();
+    if (!address) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const created = await api.invite(address);
+      setInvites((list) => [created, ...(list ?? [])]);
+      setEmail("");
+      setMessage({ error: false, text: `Invitation sent to ${created.email ?? address}.` });
+    } catch (err) {
+      const code = errorCode(err);
+      setMessage({
+        error: true,
+        text:
+          code === "email_taken"
+            ? "That email already has an account."
+            : code === "invalid_email"
+              ? "Enter a valid email address."
+              : errorText(err, "Could not send the invitation. Try again."),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleEnd(invite: Invite) {
+    const who = invite.email ?? "this person";
+    const ok = window.confirm(
+      invite.joined
+        ? `End free access for ${who}? Their notes stay readable and exportable; to keep writing they would need a plan.`
+        : `Cancel the invitation for ${who}?`,
+    );
+    if (!ok) return;
+    try {
+      await api.endInvite(invite.id);
+      setInvites((list) => (list ?? []).filter((i) => i.id !== invite.id));
+    } catch (err) {
+      setMessage({
+        error: true,
+        text: errorText(err, "Could not change the invitation. Try again."),
+      });
+    }
+  }
+
+  return (
+    <section class="settings-group" aria-labelledby="sec-invites">
+      <h2 id="sec-invites" class="settings-group-label">
+        Free accounts
+      </h2>
+      <div class="settings-card">
+        <form class="settings-form" onSubmit={(e) => void handleInvite(e)}>
+          <input
+            class="input"
+            type="email"
+            autoComplete="off"
+            placeholder="Email address"
+            aria-label="Email address to invite"
+            value={email}
+            onInput={(e) => setEmail(e.currentTarget.value)}
+          />
+          <div class="settings-form-actions">
+            <button type="submit" class="btn primary" disabled={busy || !email.trim()}>
+              {busy ? "Sending…" : "Invite"}
+            </button>
+          </div>
+          <p class="settings-row-meta">They get a free account and an email to set it up.</p>
+        </form>
+        {(invites ?? []).map((invite) => (
+          <div class="settings-row" key={invite.id}>
+            <div>
+              <div class="settings-row-title settings-row-email">{invite.email}</div>
+              <div class="settings-row-meta">
+                {invite.joined ? "Joined" : "Invited, not joined yet"}
+              </div>
+            </div>
+            <button
+              type="button"
+              class="btn ghost danger-text"
+              onClick={() => void handleEnd(invite)}
+            >
+              {invite.joined ? "End" : "Cancel"}
+            </button>
+          </div>
+        ))}
+      </div>
+      {message && (
+        <p
+          class={message.error ? "error-text" : "settings-note"}
+          role={message.error ? "alert" : "status"}
+        >
+          {message.text}
+        </p>
+      )}
     </section>
   );
 }
