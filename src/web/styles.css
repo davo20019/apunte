@@ -106,10 +106,24 @@ body,
   background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 16px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+/* Sizes are rem on the browser's own root size, so they follow the reader's text size
+   setting. Safari on iPhone and iPad only follows the system text size (Dynamic Type)
+   through the -apple-system-body font; on macOS that font would change the root size
+   too, so it is limited to touch screens. The family stays the system stack. */
+@supports (font: -apple-system-body) {
+  @media (hover: none) and (pointer: coarse) {
+    html {
+      /* biome-ignore lint/a11y/useGenericFontNames: a system font keyword; the family is set on the next line. */
+      font: -apple-system-body;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+  }
 }
 
 /* iOS paints the edges outside the page (the home indicator area, overscroll) from the
@@ -243,6 +257,7 @@ button:disabled {
 
 .list-header-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -251,10 +266,12 @@ button:disabled {
 
 .list-heading {
   margin: 0;
-  font-size: 20px;
-  font-weight: 650;
+  font-size: 1.875rem;
+  font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.2;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .list-title {
@@ -278,7 +295,7 @@ button:disabled {
 
 .list-heading-large {
   padding: 0 2px;
-  font-size: 28px;
+  font-size: 1.875rem;
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -298,7 +315,7 @@ button:disabled {
   border: 0;
   background: none;
   color: var(--accent);
-  font-size: 16px;
+  font-size: 1.0625rem;
   cursor: pointer;
 }
 
@@ -335,7 +352,7 @@ button:disabled {
   border: 0;
   background: none;
   color: var(--text);
-  font-size: 14px;
+  font-size: 1rem;
   font-weight: 550;
   cursor: pointer;
   isolation: isolate;
@@ -373,10 +390,12 @@ button:disabled {
   }
 }
 
+/* With very large text the actions wrap under the title instead of covering it. */
 .list-header-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
 }
 
 .topbar-settings {
@@ -386,7 +405,7 @@ button:disabled {
 
 .topbar-title {
   font-weight: 600;
-  font-size: 16px;
+  font-size: 1.0625rem;
   letter-spacing: -0.01em;
 }
 
@@ -423,6 +442,58 @@ button:disabled {
   color: var(--accent-text);
 }
 
+/* New note on a phone: a round button floating over the notes list, bottom right.
+   Wider screens keep the + in the header. */
+.fab {
+  display: none;
+}
+
+@media (max-width: 799px) {
+  .header-new-has-fab {
+    display: none;
+  }
+  .fab {
+    position: fixed;
+    right: calc(16px + env(safe-area-inset-right));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    z-index: 20;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--accent-light);
+    color: #fff;
+    box-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.16),
+      0 6px 16px rgba(0, 0, 0, 0.12);
+    cursor: pointer;
+  }
+  /* Never over the keyboard while searching. */
+  .pane-list:has(.search-input:focus) .fab {
+    display: none;
+  }
+  /* Room under the last note so the button never covers it. */
+  .note-list,
+  .note-grid {
+    padding-bottom: calc(56px + 16px + 16px);
+  }
+}
+
+/* Dark mode: the brighter system blue keeps a white + readable; a light edge stands in
+   for the shadow, which does not show on a dark background. */
+@media (max-width: 799px) and (prefers-color-scheme: dark) {
+  .fab {
+    background: #0a84ff;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.16),
+      0 4px 14px rgba(0, 0, 0, 0.5);
+  }
+}
+
 /* Search pill */
 .search-wrap {
   position: relative;
@@ -446,7 +517,7 @@ button:disabled {
   border-radius: 10px;
   background: var(--surface);
   color: var(--text);
-  font-size: 15px;
+  font-size: 1.0625rem;
   transition:
     background-color 140ms ease-out,
     border-color 140ms ease-out;
@@ -490,7 +561,7 @@ button:disabled {
   padding: 1px 6px;
   border-radius: 5px;
   border: 1px solid var(--border);
-  font-size: 11px;
+  font-size: 0.8125rem;
   font-weight: 500;
   color: var(--subtle);
   pointer-events: none;
@@ -564,7 +635,8 @@ button:disabled {
 
 .note-row-title {
   font-weight: 600;
-  font-size: 15.5px;
+  line-height: 1.3;
+  font-size: 1.0625rem;
   letter-spacing: -0.015em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -578,7 +650,7 @@ button:disabled {
   gap: 5px;
   flex: none;
   color: var(--subtle);
-  font-size: 12.5px;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -590,7 +662,7 @@ button:disabled {
 
 .note-row-sub {
   margin-top: 3px;
-  font-size: 13.5px;
+  font-size: 1rem;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -611,7 +683,7 @@ button:disabled {
   gap: 10px;
   padding: 36px 24px;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 1.0625rem;
   text-align: center;
 }
 
@@ -624,7 +696,7 @@ button:disabled {
   gap: 14px;
   padding: 36px;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 1.0625rem;
   text-align: center;
 }
 
@@ -682,7 +754,7 @@ button:disabled {
 
 .note-card-title {
   font-weight: 600;
-  font-size: 15px;
+  font-size: 1.0625rem;
   line-height: 1.3;
   letter-spacing: -0.015em;
   display: -webkit-box;
@@ -693,7 +765,7 @@ button:disabled {
 }
 
 .note-card-body {
-  font-size: 13.5px;
+  font-size: 1rem;
   line-height: 1.4;
   color: var(--muted);
   max-height: calc(8 * 1.4em);
@@ -787,7 +859,7 @@ button:disabled {
   gap: 5px;
   margin-top: 2px;
   color: var(--subtle);
-  font-size: 12px;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -837,7 +909,7 @@ button:disabled {
   border-radius: 999px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.875rem;
   font-weight: 500;
 }
 
@@ -851,7 +923,7 @@ button:disabled {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 13.5px;
+  font-size: 1rem;
   font-weight: 550;
   cursor: pointer;
 }
@@ -873,8 +945,8 @@ button:disabled {
   background: transparent;
   color: var(--text);
   caret-color: var(--accent);
-  font-size: 16px;
-  line-height: 1.72;
+  font-size: 1.0625rem;
+  line-height: 1.55;
   letter-spacing: -0.005em;
 }
 
@@ -893,8 +965,8 @@ button:disabled {
   max-width: 680px;
   margin: 0 auto;
   padding: 12px 24px 80px;
-  font-size: 16px;
-  line-height: 1.72;
+  font-size: 1.0625rem;
+  line-height: 1.55;
   letter-spacing: -0.005em;
 }
 
@@ -902,7 +974,6 @@ button:disabled {
   .editor-textarea,
   .editor-preview {
     padding: 24px 44px 88px;
-    font-size: 16.5px;
   }
 }
 
@@ -915,13 +986,14 @@ button:disabled {
   margin-bottom: 0.55em;
 }
 
+/* 28px and 22px beside 17px body text. */
 .editor-preview h1 {
-  font-size: 1.75em;
+  font-size: 1.647em;
   font-weight: 700;
 }
 
 .editor-preview h2 {
-  font-size: 1.32em;
+  font-size: 1.294em;
   font-weight: 650;
 }
 
@@ -1044,7 +1116,7 @@ button:disabled {
   margin: 0 16px 14px;
   padding: 4px 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 0.875rem;
   font-weight: 500;
   color: var(--subtle);
   pointer-events: none;
@@ -1085,7 +1157,7 @@ button:disabled {
   padding: 10px 14px;
   border-radius: 12px;
   background: var(--surface);
-  font-size: 14px;
+  font-size: 0.9375rem;
 }
 
 /* Native popover menu with top-layer motion */
@@ -1099,6 +1171,8 @@ button:disabled {
     0 10px 30px rgba(0, 0, 0, 0.12),
     0 1px 3px rgba(0, 0, 0, 0.06);
   min-width: 184px;
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
   margin: 0;
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
@@ -1175,7 +1249,7 @@ button:disabled {
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  font-size: 15px;
+  font-size: 1.0625rem;
 }
 
 .menu-item:hover {
@@ -1210,7 +1284,7 @@ button:disabled {
   min-height: 48px;
   padding: 0 12px 0 14px;
   color: var(--text);
-  font-size: 15.5px;
+  font-size: 1.0625rem;
   text-decoration: none;
 }
 
@@ -1238,7 +1312,7 @@ button:disabled {
 
 .folder-count {
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.9375rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1306,14 +1380,14 @@ button:disabled {
 .folders-empty {
   margin: 8px 14px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.9375rem;
 }
 
 /* Recently deleted */
 .trash-note {
   margin: 0 16px 8px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.875rem;
 }
 
 /* Move to folder */
@@ -1340,7 +1414,7 @@ button:disabled {
   border-radius: 9px;
   background: transparent;
   color: var(--text);
-  font-size: 15px;
+  font-size: 1.0625rem;
   text-align: left;
   cursor: pointer;
 }
@@ -1368,7 +1442,7 @@ button:disabled {
 .move-empty {
   padding: 10px 12px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.9375rem;
 }
 
 /* Native modal dialog with top-layer motion */
@@ -1380,6 +1454,9 @@ dialog {
   color: var(--text);
   max-width: min(380px, calc(100vw - 32px));
   width: 100%;
+  /* Large text can make a dialog taller than the screen; it scrolls inside. */
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.24);
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
@@ -1441,7 +1518,7 @@ dialog[open]::backdrop {
 
 .dialog-title {
   margin: 0 0 8px;
-  font-size: 18px;
+  font-size: 1.25rem;
   font-weight: 650;
   letter-spacing: -0.015em;
 }
@@ -1449,7 +1526,7 @@ dialog[open]::backdrop {
 .dialog-body {
   margin: 0 0 22px;
   color: var(--muted);
-  font-size: 14.5px;
+  font-size: 1rem;
 }
 
 .dialog-actions {
@@ -1471,7 +1548,7 @@ dialog[open]::backdrop {
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
-  font-size: 15px;
+  font-size: 1.0625rem;
   font-weight: 550;
   text-decoration: none;
 }
@@ -1541,7 +1618,7 @@ dialog[open]::backdrop {
 }
 
 .field label {
-  font-size: 13px;
+  font-size: 0.875rem;
   font-weight: 500;
   color: var(--muted);
 }
@@ -1554,7 +1631,7 @@ dialog[open]::backdrop {
   border-radius: 10px;
   background: var(--bg);
   color: var(--text);
-  font-size: 16px;
+  font-size: 1.0625rem;
 }
 
 .input::placeholder {
@@ -1582,7 +1659,7 @@ dialog[open]::backdrop {
 
 .auth-title {
   margin: 0 0 6px;
-  font-size: 30px;
+  font-size: 2rem;
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.15;
@@ -1591,20 +1668,20 @@ dialog[open]::backdrop {
 .auth-sub {
   margin: 0 0 32px;
   color: var(--muted);
-  font-size: 16px;
+  font-size: 1.0625rem;
 }
 
 .auth-btn {
   width: 100%;
   min-height: 48px;
   border-radius: 12px;
-  font-size: 16px;
+  font-size: 1.0625rem;
 }
 
 .auth-switch {
   margin-top: 20px;
   text-align: center;
-  font-size: 14px;
+  font-size: 0.9375rem;
   color: var(--muted);
 }
 
@@ -1671,7 +1748,7 @@ dialog[open]::backdrop {
 .error-text {
   margin: 12px 0 0;
   color: var(--danger);
-  font-size: 14px;
+  font-size: 0.9375rem;
 }
 
 /* Settings screen — Apple-style grouped inset cards */
@@ -1690,7 +1767,7 @@ dialog[open]::backdrop {
 
 .settings-group-label {
   margin: 0 0 8px 14px;
-  font-size: 12px;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--muted);
   text-transform: uppercase;
@@ -1718,12 +1795,12 @@ dialog[open]::backdrop {
 }
 
 .settings-row-title {
-  font-size: 15px;
+  font-size: 1.0625rem;
   font-weight: 500;
 }
 
 .settings-row-meta {
-  font-size: 13px;
+  font-size: 0.875rem;
   color: var(--muted);
   margin-top: 1px;
 }
@@ -1738,7 +1815,7 @@ dialog[open]::backdrop {
   border: none;
   background: transparent;
   color: var(--accent);
-  font-size: 15px;
+  font-size: 1.0625rem;
   font-weight: 550;
   cursor: pointer;
   text-align: left;
@@ -1804,7 +1881,7 @@ dialog[open]::backdrop {
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 1rem;
   font-weight: 500;
   cursor: pointer;
 }
@@ -1821,14 +1898,14 @@ dialog[open]::backdrop {
   border-radius: 10px;
   background: var(--bg);
   border: 1px solid var(--border);
-  font-size: 13.5px;
+  font-size: 0.9375rem;
 }
 
 .token-code {
   display: block;
   word-break: break-all;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: 0.875rem;
   margin: 8px 0 12px;
   user-select: all;
 }
@@ -1836,7 +1913,7 @@ dialog[open]::backdrop {
 /* Import screen */
 .import-text {
   margin: 0 0 16px;
-  font-size: 15px;
+  font-size: 1.0625rem;
   line-height: 1.45;
 }
 
@@ -1865,13 +1942,13 @@ dialog[open]::backdrop {
 
 .import-status p {
   margin: 14px 0 0;
-  font-size: 15px;
+  font-size: 1.0625rem;
 }
 
 .import-status .import-muted,
 .import-failed {
   color: var(--muted);
-  font-size: 14px;
+  font-size: 0.9375rem;
 }
 
 .import-failed {
@@ -1905,7 +1982,7 @@ dialog[open]::backdrop {
   max-width: 680px;
   margin: 0 auto;
   padding: 0 24px 4px;
-  font-size: 13px;
+  font-size: 0.875rem;
   color: var(--muted);
 }
 
@@ -1971,13 +2048,13 @@ dialog::backdrop {
 
 .lock-gate-title {
   margin: 4px 0 0;
-  font-size: 19px;
+  font-size: 1.375rem;
   font-weight: 600;
 }
 
 .lock-gate-sub {
   margin: 0 0 6px;
-  font-size: 14px;
+  font-size: 1rem;
   color: var(--muted);
 }
 
@@ -2025,7 +2102,7 @@ dialog .lock-gate-sub {
 .recovery-code {
   display: block;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 14px;
+  font-size: 0.9375rem;
   line-height: 1.6;
   word-break: break-word;
   letter-spacing: 0.04em;
@@ -2054,7 +2131,7 @@ dialog .lock-gate-sub {
 
 .lock-hint {
   margin: 8px 0 0;
-  font-size: 13px;
+  font-size: 0.875rem;
   line-height: 1.45;
   color: var(--muted);
 }
@@ -2065,7 +2142,7 @@ dialog .lock-gate-sub {
   border-radius: 8px;
   background: var(--warn-soft);
   color: var(--warn);
-  font-size: 13px;
+  font-size: 0.875rem;
   line-height: 1.4;
 }
 
@@ -2073,12 +2150,12 @@ dialog .lock-gate-sub {
   justify-content: flex-start;
   gap: 10px;
   cursor: pointer;
-  font-size: 14px;
+  font-size: 0.9375rem;
 }
 
 .auth-note {
   margin: 0 0 16px;
-  font-size: 13.5px;
+  font-size: 0.9375rem;
   line-height: 1.45;
   color: var(--muted);
 }
@@ -2091,6 +2168,6 @@ dialog .lock-gate-sub {
 
 .settings-note {
   margin: 8px 4px 0;
-  font-size: 13px;
+  font-size: 0.875rem;
   color: var(--muted);
 }

@@ -22,8 +22,19 @@ function LayoutToggle() {
   );
 }
 
-/** Lock (when unlocked), the layout toggle (notes lists), Settings and +, on the right of every list header. */
-export function HeaderActions({ lapsed, layout }: { lapsed?: boolean; layout?: boolean }) {
+/**
+ * Lock (when unlocked), the layout toggle (notes lists), Settings and +, on the right of every
+ * list header. On a notes list (`fab`) a phone shows the floating + instead of this one.
+ */
+export function HeaderActions({
+  lapsed,
+  layout,
+  fab,
+}: {
+  lapsed?: boolean;
+  layout?: boolean;
+  fab?: boolean;
+}) {
   return (
     <div class="list-header-actions">
       {lockUnlocked.value && (
@@ -50,7 +61,7 @@ export function HeaderActions({ lapsed, layout }: { lapsed?: boolean; layout?: b
       {!lapsed && (
         <button
           type="button"
-          class="icon-btn primary-action"
+          class={fab ? "icon-btn primary-action header-new-has-fab" : "icon-btn primary-action"}
           aria-label="New note"
           title="New note (Alt+N)"
           onClick={() => navigate("/new")}
@@ -132,6 +143,21 @@ export function HomeHeader(props: {
       <Segments value={props.segment} />
       {props.children}
     </header>
+  );
+}
+
+/** The round + floating over a notes list on a phone; CSS hides it on wider screens. */
+export function NewNoteFab() {
+  return (
+    <button
+      type="button"
+      class="fab"
+      aria-label="New note"
+      title="New note (Alt+N)"
+      onClick={() => navigate("/new")}
+    >
+      <IconPlus size={24} />
+    </button>
   );
 }
 

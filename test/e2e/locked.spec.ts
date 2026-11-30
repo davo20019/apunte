@@ -167,6 +167,8 @@ test("locked notes end-to-end: PRF passkey, password/recovery, leak checks, tras
   await search.fill("Bitmart");
   await expect(lockedRow).toBeVisible();
   await search.fill("");
+  // The phone's floating New note hides while search has focus (the keyboard is up).
+  await search.blur();
 
   // 3b. Locking a brand-new note while its first plain save is still pending: the save
   // timer must not fire during the dialog, so the only PUT is the encrypted one.

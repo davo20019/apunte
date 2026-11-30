@@ -9,7 +9,7 @@ import { dismissInstallTip, install, installWay, showInstallTip } from "../insta
 import { listLayout } from "../layout.js";
 import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
 import { listHref, navigate } from "../router.js";
-import { BackButton, HeaderActions, Segments } from "./HomeHeader.js";
+import { BackButton, HeaderActions, NewNoteFab, Segments } from "./HomeHeader.js";
 
 function parentLabel(folder: string): string {
   const parent = parentFolder(folder);
@@ -429,7 +429,7 @@ export function List({
           <>
             <div class="list-header-row">
               <BackButton label={parentLabel(folder)} href={parentHref(folder)} />
-              <HeaderActions lapsed={lapsed} layout />
+              <HeaderActions lapsed={lapsed} layout fab />
             </div>
             <h1 class="list-heading list-heading-large" title={folder}>
               {folderName(folder)}
@@ -439,7 +439,7 @@ export function List({
           <>
             <div class="list-header-row">
               <h1 class="list-heading">Apuntes</h1>
-              <HeaderActions lapsed={lapsed} layout />
+              <HeaderActions lapsed={lapsed} layout fab />
             </div>
             <Segments value="all" />
           </>
@@ -548,6 +548,7 @@ export function List({
           )}
         </ul>
       )}
+      {!lapsed && <NewNoteFab />}
     </aside>
   );
 }

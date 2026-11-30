@@ -56,6 +56,27 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.reload();
   await expect(page.locator(".note-row-title", { hasText: "Hello" })).toBeVisible();
 
+  // 4b. On a phone, New note floats over the list (not while searching, not in the editor);
+  // a wide screen keeps it in the header.
+  const fab = page.locator(".fab");
+  const headerNew = page.locator(".header-new-has-fab");
+  await expect(fab).toBeVisible();
+  await expect(fab).toHaveAccessibleName("New note");
+  await expect(headerNew).toBeHidden();
+  await page.getByLabel("Search notes").focus();
+  await expect(fab).toBeHidden();
+  await page.getByLabel("Search notes").blur();
+  await expect(fab).toBeVisible();
+  await page.locator(".note-row", { hasText: "Hello" }).click();
+  await expect(page.getByRole("button", { name: "Edit" })).toBeVisible();
+  await expect(fab).toBeHidden();
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(headerNew).toBeVisible();
+  await expect(fab).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(fab).toBeVisible();
+
   // 5. Search "wor" -> see "Hello"; search "zzz" -> see none.
   const search = page.getByLabel("Search notes");
   await search.fill("wor");
