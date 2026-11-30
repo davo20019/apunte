@@ -241,6 +241,39 @@ describe("lock-session timers, lifecycle events, and BroadcastChannel", () => {
     expect(lockUnlocked.value).toBe(true);
   });
 
+  it("forgets the key synchronously on pagehide, stashing unsaved edits encrypted", async () => {
+    initLockLifecycle();
+    const { key, kid } = await generateLockKey();
+    setUnlockedKey(key, kid, USER_ID);
+    const versionBefore = lockVersion.value;
+    let flushed = false;
+    registerBeforeLock(async (ctx) => {
+      // A normal lock may flush over the network; pagehide must not wait for that.
+      if (!ctx.immediate) {
+        await new Promise<void>(() => {});
+        flushed = true;
+      }
+      const { title, locked } = await ctx.encrypt("# Unsaved\nsecret", NOTE_ID);
+      stashEncryptedDirty({ noteId: NOTE_ID, envelopeJson: locked, title, baseVersion: 4 });
+    });
+
+    window.dispatchEvent(new Event("pagehide"));
+    // No awaiting: a page frozen into the back/forward cache right now comes back locked.
+    expect(lockUnlocked.value).toBe(false);
+    expect(getActiveLockKey()).toBeNull();
+    expect(lockVersion.value).toBe(versionBefore + 1);
+    expect(flushed).toBe(false);
+
+    // The edit, encrypted with the dropped key, is restored after unlocking again.
+    await vi.waitFor(() => expect(hasEncryptedDirty(NOTE_ID)).toBe(true));
+    const stashed = takeEncryptedDirty(NOTE_ID);
+    expect(stashed).toMatchObject({ title: "Unsaved", baseVersion: 4 });
+    setUnlockedKey(key, kid, USER_ID);
+    expect(await decryptNoteForSession(stashed?.envelopeJson ?? "", NOTE_ID)).toBe(
+      "# Unsaved\nsecret",
+    );
+  });
+
   it("broadcasts lock across sibling tabs via BroadcastChannel", async () => {
     initLockLifecycle();
     const sibling = new FakeBroadcastChannel("apunte:lock");

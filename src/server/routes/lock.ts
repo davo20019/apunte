@@ -14,6 +14,8 @@ import type { Deps, Principal } from "../types.js";
 
 // Locked notes erased per statement by a reset; matches "Delete all" in Recently deleted.
 export const LOCK_ERASE_BATCH = 500;
+// Erase-then-delete-wraps rounds before a reset gives up and asks the client to retry.
+const LOCK_RESET_ROUNDS = 5;
 
 const MAX_LOCK_JSON_BYTES = 64 * 1024;
 const MAX_SALT_BYTES = 256;
@@ -233,13 +235,16 @@ export function lockRoutes(deps: Deps): Hono<{ Variables: { principal: Principal
     const body = await readJson(c.req.raw);
     if (body?.confirm !== "RESET") return c.json({ error: "confirm_required" }, 400);
     let deleted = 0;
-    for (;;) {
-      const n = await deps.notes.eraseLockedNotes(userId, LOCK_ERASE_BATCH);
-      deleted += n;
-      if (n < LOCK_ERASE_BATCH) break;
+    // A note locked mid-reset keeps the wraps; erase again, a few times at most.
+    for (let round = 0; round < LOCK_RESET_ROUNDS; round++) {
+      for (;;) {
+        const n = await deps.notes.eraseLockedNotes(userId, LOCK_ERASE_BATCH);
+        deleted += n;
+        if (n < LOCK_ERASE_BATCH) break;
+      }
+      if (await deps.notes.deleteAllLockWraps(userId)) return c.json({ deleted });
     }
-    await deps.notes.deleteAllLockWraps(userId);
-    return c.json({ deleted });
+    return c.json({ error: "reset_busy" }, 409);
   });
 
   return app;

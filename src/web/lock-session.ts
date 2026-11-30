@@ -36,7 +36,20 @@ let activeLock: Promise<void> | null = null;
 let initialized = false;
 let channel: BroadcastChannel | null = null;
 
-const beforeLockHooks = new Set<() => Promise<void> | void>();
+/** What a beforeLock hook gets. */
+export interface BeforeLockContext {
+  /**
+   * True on pagehide: the key is dropped as soon as the hooks return, so a hook must do its
+   * work synchronously (no awaiting the network) and only start `encrypt`.
+   */
+  immediate: boolean;
+  /** Encrypts with the key being dropped; keeps working after the session has locked. */
+  encrypt(plaintext: string, noteId: string): Promise<{ title: string; locked: string }>;
+}
+
+type BeforeLockHook = (ctx: BeforeLockContext) => Promise<void> | void;
+
+const beforeLockHooks = new Set<BeforeLockHook>();
 const encryptedDirty = new Map<string, EncryptedDirtyEntry>();
 
 /** Reads the non-sensitive local passkey credential hint for this browser. */
@@ -74,7 +87,7 @@ export function hasMatchingLocalPasskey(meta: LockStateResponse | null = lockMet
 }
 
 /** Registers a hook called BEFORE the active CryptoKey is dropped on lock. Returns unsubscribe. */
-export function registerBeforeLock(fn: () => Promise<void> | void): () => void {
+export function registerBeforeLock(fn: BeforeLockHook): () => void {
   beforeLockHooks.add(fn);
   return () => {
     beforeLockHooks.delete(fn);
@@ -176,8 +189,45 @@ function onChannelMessage(event: MessageEvent): void {
   }
 }
 
+function encryptWith(active: {
+  key: CryptoKey;
+  kid: string;
+  userId: string;
+}): BeforeLockContext["encrypt"] {
+  return async (plaintext, noteId) => {
+    const { encryptNoteBody } = await import("./lock-crypto.js");
+    const locked = await encryptNoteBody(active.key, plaintext, active.userId, noteId, active.kid);
+    return { title: deriveTitle(plaintext), locked };
+  };
+}
+
+function dropKey(): void {
+  const wasUnlocked = currentKey !== null || lockUnlocked.value;
+  currentKey = null;
+  currentKid = null;
+  currentUserId = null;
+  if (wasUnlocked) {
+    lockUnlocked.value = false;
+    lockVersion.value++;
+  }
+}
+
+// The page may go into the back/forward cache: forget the key before returning, so it comes
+// back locked. Hooks stash unsaved edits (encrypted with the old key) without the network.
 function onPageHide(): void {
-  void lockNow({ broadcast: false });
+  clearIdleTimer();
+  const active = getActiveLockKey();
+  if (active) {
+    const ctx: BeforeLockContext = { immediate: true, encrypt: encryptWith(active) };
+    for (const fn of [...beforeLockHooks]) {
+      try {
+        void Promise.resolve(fn(ctx)).catch(() => {});
+      } catch {
+        // A failing hook must not keep the key loaded.
+      }
+    }
+  }
+  dropKey();
 }
 
 function onVisibilityChange(): void {
@@ -267,24 +317,20 @@ export async function lockNow(opts?: { broadcast?: boolean }): Promise<void> {
   }
   if (currentKey) {
     if (beforeLockHooks.size === 0) {
-      currentKey = null;
-      currentKid = null;
-      currentUserId = null;
-      lockUnlocked.value = false;
-      lockVersion.value++;
+      dropKey();
     } else {
+      const active = getActiveLockKey();
       const run = (async () => {
         const hooks = [...beforeLockHooks];
-        await Promise.allSettled(
-          hooks.map(async (fn) => {
-            await fn();
-          }),
-        );
-        currentKey = null;
-        currentKid = null;
-        currentUserId = null;
-        lockUnlocked.value = false;
-        lockVersion.value++;
+        if (active) {
+          const ctx: BeforeLockContext = { immediate: false, encrypt: encryptWith(active) };
+          await Promise.allSettled(
+            hooks.map(async (fn) => {
+              await fn(ctx);
+            }),
+          );
+        }
+        dropKey();
       })();
       activeLock = run;
       try {

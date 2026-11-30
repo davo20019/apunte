@@ -21,6 +21,8 @@ export function createSaver(opts: {
   path?: string | null;
   /** When true, never write drafts to localStorage (used for locked notes). */
   noPersist?: boolean;
+  /** True when `put` encrypts (a locked note): its conflict copies are encrypted too. */
+  encrypted?: boolean;
   put: typeof api.put;
   newId: () => string;
   onStatus: (s: SaveStatus) => void;
@@ -52,6 +54,8 @@ export function createSaver(opts: {
   let dirty = false;
   let disposed = false;
   let ended = false;
+  // A plain saver that found the note locked: edits stay in memory only, nothing is sent.
+  let lockedOut = false;
   let retryIndex = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active: Promise<void> | undefined;
@@ -63,7 +67,7 @@ export function createSaver(opts: {
   }
 
   function persist() {
-    if (opts.noPersist) return;
+    if (opts.noPersist || lockedOut) return;
     saveDraft({
       id: opts.id,
       body,
@@ -80,7 +84,7 @@ export function createSaver(opts: {
 
   function schedule(delay: number) {
     cancelTimer();
-    if (!disposed && !ended) timer = setTimeout(() => void start(), delay);
+    if (!disposed && !ended && !lockedOut) timer = setTimeout(() => void start(), delay);
   }
 
   async function save() {
@@ -101,6 +105,10 @@ export function createSaver(opts: {
           baseVersion = result.note.version;
           if (moveTo === sentMove) moveTo = undefined;
         } else {
+          if (!opts.encrypted && result.conflict.locked !== null) {
+            // Locked elsewhere (maybe deleted since): never upload a plaintext copy of it.
+            throw new Error("locked");
+          }
           copying = true;
           const copy = conflictCopy(sentBody, result.conflict);
           const copyId = opts.newId();
@@ -144,6 +152,11 @@ export function createSaver(opts: {
           errorCode(error) ??
           (error instanceof Error && STOP_CODES.includes(error.message) ? error.message : null);
         if (code && STOP_CODES.includes(code)) {
+          if (code === "locked" && !opts.encrypted) {
+            lockedOut = true;
+            cancelTimer();
+            clearPersistedDraft();
+          }
           opts.onStatus("");
           opts.onError?.(code);
           return;
@@ -165,7 +178,7 @@ export function createSaver(opts: {
   function start(): Promise<void> {
     cancelTimer();
     if (active) return active;
-    if (disposed || ended || !dirty) return Promise.resolve();
+    if (disposed || ended || lockedOut || !dirty) return Promise.resolve();
     active = save().finally(() => {
       active = undefined;
     });

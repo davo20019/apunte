@@ -517,6 +517,7 @@ describe("saver: locked notes (noPersist, stop codes, memory helpers)", () => {
       id: "note",
       baseVersion: 1,
       noPersist: true,
+      encrypted: true,
       put,
       newId: () => "copy-encrypted-id",
       onStatus: vi.fn(),
@@ -532,4 +533,51 @@ describe("saver: locked notes (noPersist, stop codes, memory helpers)", () => {
     );
     expect(localStorage.length).toBe(0);
   });
+});
+
+describe("saver: a plain draft over a note locked elsewhere", () => {
+  const ENVELOPE = '{"v":1,"kid":"k1","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA=="}';
+
+  for (const [label, server] of [
+    ["locked", note("Title", 5, ENVELOPE)],
+    ["locked and then deleted", { ...note("Title", 6, ENVELOPE), deletedAt: 3 }],
+  ] as const) {
+    it(`never uploads a plaintext conflict copy when the note is ${label}`, async () => {
+      const put = vi
+        .fn<typeof api.put>()
+        .mockImplementation(async (targetId, nextBody, version) =>
+          targetId === "note"
+            ? { ok: false, conflict: server }
+            : { ok: true, note: { ...note(nextBody, version + 1), id: targetId } },
+        );
+      const onError = vi.fn();
+      const onConflict = vi.fn();
+      const saver = createSaver({
+        id: "note",
+        baseVersion: 1,
+        put,
+        newId: () => "copy",
+        onStatus: vi.fn(),
+        onConflict,
+        onError,
+      });
+      saver.edit("# Title\nplain secret");
+      expect(loadDraft("note")).not.toBeNull();
+      await saver.flush();
+      expect(put).toHaveBeenCalledExactlyOnceWith("note", "# Title\nplain secret", 1);
+      expect(onConflict).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledExactlyOnceWith("locked");
+      // The text stays in memory only.
+      expect(saver.isDirty()).toBe(true);
+      expect(saver.getBody()).toBe("# Title\nplain secret");
+      expect(loadDraft("note")).toBeNull();
+      // Later edits neither send nor persist plaintext.
+      saver.edit("# Title\nmore secret");
+      await vi.advanceTimersByTimeAsync(100000);
+      await saver.flush();
+      expect(put).toHaveBeenCalledOnce();
+      expect(loadDraft("note")).toBeNull();
+      expect(saver.getBody()).toBe("# Title\nmore secret");
+    });
+  }
 });

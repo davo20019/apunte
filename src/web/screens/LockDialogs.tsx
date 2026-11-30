@@ -104,6 +104,40 @@ async function unwrapViaPasskey(
   return { key, credentialId: prf.credentialId };
 }
 
+function wrapsOf(state: LockStateResponse, kind: "passkey" | "password" | "recovery"): string {
+  return JSON.stringify([
+    state.kid,
+    state.wraps.filter((w) => w.kind === kind).map((w) => [w.id, w.salt, w.wrapped]),
+  ]);
+}
+
+/**
+ * Unwraps with the cached lock state, and once more with fresh state when that fails and the
+ * wraps changed: a password changed or a passkey added on another device since this loaded.
+ * `attempt` returns null for "no key" (e.g. no matching passkey) and throws on a wrong secret.
+ */
+async function unwrapWithRetry<T>(
+  cached: LockStateResponse | null,
+  kind: "passkey" | "password" | "recovery",
+  attempt: (state: LockStateResponse) => Promise<T | null>,
+): Promise<{ value: T | null; state: LockStateResponse | null }> {
+  const state = cached?.kid ? cached : await refreshLockState();
+  if (!state?.kid) return { value: null, state };
+  let failure: unknown = null;
+  try {
+    const value = await attempt(state);
+    if (value !== null) return { value, state };
+  } catch (err) {
+    failure = err;
+  }
+  const fresh = await refreshLockState();
+  if (!fresh?.kid || wrapsOf(fresh, kind) === wrapsOf(state, kind)) {
+    if (failure !== null) throw failure;
+    return { value: null, state };
+  }
+  return { value: await attempt(fresh), state: fresh };
+}
+
 // ---------------------------------------------------------------------------
 // 1. Setup dialog (Settings -> Locked notes, or triggered by first Lock note)
 // ---------------------------------------------------------------------------
@@ -257,8 +291,19 @@ export function LockSetupDialog({ onDone, onCancel, onAlreadySetup }: LockSetupD
       onDone();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && errorCode(err) === "already_setup") {
+        const state = await refreshLockState();
+        if (state?.kid === draft.kid) {
+          // An earlier try went through and only its response was lost: this is our setup.
+          setUnlockedKey(draft.key, draft.kid, state.userId);
+          if (passkeyPrf && state.wraps.some((w) => w.credentialId === passkeyPrf.credentialId)) {
+            setLocalPasskeyHint(passkeyPrf.credentialId);
+          }
+          draftRef.current = null;
+          dialogRef.current?.close("done");
+          onDone();
+          return;
+        }
         draftRef.current = null;
-        await refreshLockState();
         setStep("race");
       } else {
         setError(errorText(err, "Could not finish setup. Check your connection and try again."));
@@ -514,22 +559,24 @@ export function UnlockPanel({ title, onUnlocked, onCancel }: UnlockPanelProps) {
   }
 
   async function handlePasskeyUnlock() {
-    const current = meta ?? (await refreshLockState());
-    if (!current?.kid) {
-      setError("Locked notes are not set up.");
-      return;
-    }
     setError(null);
     setBusy(true);
     try {
-      const res = await unwrapViaPasskey(current, { extractable: false });
+      const { value: res, state } = await unwrapWithRetry(meta, "passkey", (s) =>
+        unwrapViaPasskey(s, { extractable: false }),
+      );
+      if (state) setMeta(state);
+      if (!state?.kid) {
+        setError("Locked notes are not set up.");
+        return;
+      }
       if (!res) {
         setError("Passkey unlock isn’t available here. Use your lock password instead.");
         setMode("password");
         return;
       }
       setLocalPasskeyHint(res.credentialId);
-      setUnlockedKey(res.key, current.kid, current.userId);
+      setUnlockedKey(res.key, state.kid, state.userId);
       onUnlocked?.();
     } catch {
       setError("Could not unlock with passkey. Try again or use your lock password.");
@@ -540,31 +587,28 @@ export function UnlockPanel({ title, onUnlocked, onCancel }: UnlockPanelProps) {
 
   async function handleSecretUnlock(e: Event) {
     e.preventDefault();
-    const current = meta ?? (await refreshLockState());
-    if (!current?.kid) {
-      setError("Locked notes are not set up.");
+    if (mode === "recovery" && !normalizeRecoveryCode(secret)) {
+      setError("That recovery code doesn’t look right. Check all 8 groups of 4 characters.");
       return;
     }
     setError(null);
     setBusy(true);
     try {
-      if (mode === "password") {
-        const wrap = current.wraps.find((w) => w.kind === "password");
-        if (!wrap) throw new Error("Missing password wrap");
-        const key = await unwrapWithPassword(wrap, current.userId, secret, { extractable: true });
-        setSecret("");
-        await finishWithKey(key, current.kid, current.userId, true);
-      } else {
-        const wrap = current.wraps.find((w) => w.kind === "recovery");
-        if (!wrap) throw new Error("Missing recovery wrap");
-        if (!normalizeRecoveryCode(secret)) {
-          setError("That recovery code doesn’t look right. Check all 8 groups of 4 characters.");
-          return;
-        }
-        const key = await unwrapWithRecovery(wrap, current.userId, secret, { extractable: true });
-        setSecret("");
-        await finishWithKey(key, current.kid, current.userId, true);
+      const kind = mode === "password" ? "password" : "recovery";
+      const { value: key, state } = await unwrapWithRetry(meta, kind, (s) => {
+        const wrap = s.wraps.find((w) => w.kind === kind);
+        if (!wrap) throw new Error("Missing wrap");
+        return kind === "password"
+          ? unwrapWithPassword(wrap, s.userId, secret, { extractable: true })
+          : unwrapWithRecovery(wrap, s.userId, secret, { extractable: true });
+      });
+      if (state) setMeta(state);
+      if (!state?.kid || !key) {
+        setError("Locked notes are not set up.");
+        return;
       }
+      setSecret("");
+      await finishWithKey(key, state.kid, state.userId, true);
     } catch {
       setError(
         mode === "password"
@@ -904,6 +948,12 @@ export function LockNoteDialog({
             }}
           />
         </div>
+        {title.trim() !== deriveTitle(body) && (
+          <p class="lock-hint">
+            This title is added as a new first line. The rest of the note stays as written,
+            encrypted.
+          </p>
+        )}
         {hasAttachments && (
           <p class="lock-warn" role="note">
             Attached files in this note stay unencrypted.
@@ -1044,18 +1094,19 @@ export function ReauthWrapDialog({
   }
 
   async function handleVerifyPasskey() {
-    const current = meta ?? (await refreshLockState());
-    if (!current?.kid) return;
     setError(null);
     setBusy(true);
     try {
-      const res = await unwrapViaPasskey(current, { extractable: true });
+      const { value: res, state } = await unwrapWithRetry(meta, "passkey", (s) =>
+        unwrapViaPasskey(s, { extractable: true }),
+      );
+      if (!state?.kid) return;
       if (!res) {
         setError("Passkey verification isn’t available here. Use your lock password.");
         setVerifyMode("password");
         return;
       }
-      await enterApply(res.key, current.kid, current.userId);
+      await enterApply(res.key, state.kid, state.userId);
     } catch {
       setError("Could not verify with passkey.");
     } finally {
@@ -1065,19 +1116,20 @@ export function ReauthWrapDialog({
 
   async function handleVerifySecret(e: Event) {
     e.preventDefault();
-    const current = meta ?? (await refreshLockState());
-    if (!current?.kid) return;
     setError(null);
     setBusy(true);
     try {
-      const wrap = current.wraps.find((w) => w.kind === verifyMode);
-      if (!wrap) throw new Error("Missing wrap");
-      const key =
-        verifyMode === "password"
-          ? await unwrapWithPassword(wrap, current.userId, verifySecret, { extractable: true })
-          : await unwrapWithRecovery(wrap, current.userId, verifySecret, { extractable: true });
+      const kind = verifyMode === "password" ? "password" : "recovery";
+      const { value: key, state } = await unwrapWithRetry(meta, kind, (s) => {
+        const wrap = s.wraps.find((w) => w.kind === kind);
+        if (!wrap) throw new Error("Missing wrap");
+        return kind === "password"
+          ? unwrapWithPassword(wrap, s.userId, verifySecret, { extractable: true })
+          : unwrapWithRecovery(wrap, s.userId, verifySecret, { extractable: true });
+      });
+      if (!state?.kid || !key) return;
       setVerifySecret("");
-      await enterApply(key, current.kid, current.userId);
+      await enterApply(key, state.kid, state.userId);
     } catch {
       setError(verifyMode === "password" ? "Wrong lock password." : "Wrong recovery code.");
     } finally {

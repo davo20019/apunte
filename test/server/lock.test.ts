@@ -662,6 +662,74 @@ describe("POST /api/lock/reset", () => {
   });
 });
 
+describe("POST /api/lock/reset races", () => {
+  it("keeps erasing while a note gets locked mid-reset, then removes the wraps", async () => {
+    const { app, s, deps, userId } = await world();
+    const { kid } = await setUp(app, s);
+    await putLocked(app, s, ID1, kid, 0);
+    const erase = deps.notes.eraseLockedNotes.bind(deps.notes);
+    let raced = false;
+    deps.notes.eraseLockedNotes = async (u, limit) => {
+      const n = await erase(u, limit);
+      if (!raced) {
+        raced = true;
+        // Another tab locks a note between the erase and the wrap delete.
+        await putLocked(app, s, ID2, kid, 0);
+      }
+      return n;
+    };
+    const res = await json(call(app, s, "POST", "/api/lock/reset", { confirm: "RESET" }));
+    expect(res).toEqual({ status: 200, body: { deleted: 2 } });
+    expect(await deps.notes.getNoteAny(userId, ID2)).toBeNull();
+    expect(await deps.notes.listLockWraps(userId)).toEqual([]);
+  });
+
+  it("gives up with 409 and keeps the wraps when locked notes keep appearing", async () => {
+    const { app, s, deps, userId } = await world();
+    const { kid } = await setUp(app, s);
+    const erase = deps.notes.eraseLockedNotes.bind(deps.notes);
+    deps.notes.eraseLockedNotes = async (u, limit) => {
+      const n = await erase(u, limit);
+      await deps.notes.saveNote(userId, {
+        id: crypto.randomUUID(),
+        body: "t",
+        title: "t",
+        locked: envelope(kid),
+        baseVersion: 0,
+        actor: "owner",
+        now: 1,
+      });
+      return n;
+    };
+    const res = await json(call(app, s, "POST", "/api/lock/reset", { confirm: "RESET" }));
+    expect(res).toEqual({ status: 409, body: { error: "reset_busy" } });
+    expect((await deps.notes.listLockWraps(userId)).length).toBeGreaterThan(0);
+    expect(await deps.notes.countLockedNotes(userId)).toBeGreaterThan(0);
+  });
+});
+
+describe("unlocking with an empty body", () => {
+  it("refuses to replace a locked note with nothing", async () => {
+    const { app, s, deps, userId } = await world();
+    const { kid } = await setUp(app, s);
+    await putLocked(app, s, ID1, kid, 0);
+    const before = await deps.notes.getNoteAny(userId, ID1);
+    for (const body of ["", "  \n "]) {
+      const res = await json(
+        call(app, s, "PUT", `/api/notes/${ID1}`, { body, version: 1, unlock: true }),
+      );
+      expect(res).toEqual({ status: 400, body: { error: "empty_unlock" } });
+    }
+    expect(await deps.notes.getNoteAny(userId, ID1)).toEqual(before);
+    // A plain note may still be emptied, unlock flag or not.
+    await call(app, s, "PUT", `/api/notes/${ID2}`, { body: "# Plain", version: 0 });
+    const plain = await json<Note>(
+      call(app, s, "PUT", `/api/notes/${ID2}`, { body: "", version: 1, unlock: true }),
+    );
+    expect(plain.status).toBe(200);
+  });
+});
+
 describe("an ended plan", () => {
   it("still reads, manages passkey wraps and resets; setup, rotation and locking are 402", async () => {
     const { app, deps, accounts } = await hostedTestApp();

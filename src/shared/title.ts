@@ -20,3 +20,13 @@ export function validateLockedTitle(raw: unknown): string | null {
   if (trimmed.length > MAX_TITLE_LEN) return null;
   return trimmed.length > 0 ? trimmed : "Untitled";
 }
+
+/**
+ * The body to encrypt when a note is locked under `visibleTitle`. The body is never altered:
+ * a different title goes in as a new first line, so the old first line (often the secret
+ * itself) stays inside the encrypted body, and the title still derives from the first line.
+ */
+export function withVisibleTitle(body: string, visibleTitle: string): string {
+  if (deriveTitle(body) === visibleTitle) return body;
+  return body.trim() ? `# ${visibleTitle}\n${body}` : `# ${visibleTitle}`;
+}

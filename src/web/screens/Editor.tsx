@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Note } from "../../server/types.js";
-import { deriveTitle } from "../../shared/title.js";
+import { deriveTitle, withVisibleTitle } from "../../shared/title.js";
 import { ApiError, api, errorText } from "../api.js";
 import { useBusyGuard } from "../busy.js";
 import { dropCachedNote, getCachedNote, setCachedNote } from "../cache.js";
@@ -90,18 +90,6 @@ const FORMATS: { label: string; run: Format; Icon: typeof IconBold }[] = [
 const renderSafeMarkdown = (markdown: string, opts: { tasks: boolean }) =>
   import("../markdown.js").then((m) => m.renderSafeMarkdown(markdown, opts));
 
-/** Updates or prepends the first non-empty line when the user edits the visible title on lock. */
-function applyVisibleTitle(body: string, visibleTitle: string): string {
-  if (deriveTitle(body) === visibleTitle) return body;
-  const lines = body.split(/\r?\n/);
-  const idx = lines.findIndex((l) => l.trim().length > 0);
-  if (idx === -1) return `# ${visibleTitle}`;
-  const first = lines[idx] ?? "";
-  const prefixMatch = first.match(/^(\s*#+\s*)/);
-  lines[idx] = prefixMatch ? `${prefixMatch[1]}${visibleTitle}` : visibleTitle;
-  return lines.join("\n");
-}
-
 export function Editor({
   id,
   onSaved,
@@ -132,6 +120,8 @@ export function Editor({
   const [afterLockAuth, setAfterLockAuth] = useState<null | "lock" | "remove">(null);
   const [lockUi, setLockUi] = useState<LockDialogsModule | null>(null);
   const [dirtyPrompt, setDirtyPrompt] = useState<null | "back" | "lock">(null);
+  // The plain saver, stopped while a note is being locked so no plaintext save can fire.
+  const pausedPlainRef = useRef<{ dirty: boolean; path: string | null | undefined } | null>(null);
 
   const sessionUnlocked = lockUnlocked.value;
   const lv = lockVersion.value;
@@ -196,6 +186,7 @@ export function Editor({
     setDirtyLocked(false);
     setDecryptError(null);
     if (textareaRef.current) textareaRef.current.value = "";
+    if (previewRef.current) previewRef.current.innerHTML = "";
   }
 
   function buildSaver(
@@ -209,6 +200,7 @@ export function Editor({
       id: noteId,
       baseVersion,
       noPersist: lockedMode,
+      encrypted: lockedMode,
       // A new note started in a folder goes there.
       path: path !== undefined ? path : baseVersion === 0 ? newNoteFolder(noteId) : undefined,
       put: async (targetId, nextBody, version, nextPath) => {
@@ -317,34 +309,35 @@ export function Editor({
   // Register beforeLock hook so auto-lock or manual Lock flushes & stashes encrypted dirty buffer
   // before LK is dropped, and wipes plaintext from memory and DOM.
   useEffect(() => {
-    return registerBeforeLock(async () => {
+    return registerBeforeLock(async (ctx) => {
       if (!noteLockedRef.current) return;
       setEditing(false);
       const saver = saverRef.current;
-      if (saver?.isDirty()) {
+      // On pagehide nothing waits for the network: unsaved edits go straight to the stash.
+      if (!ctx.immediate && saver?.isDirty()) {
         try {
           await saver.flush();
         } catch {
           // Handled below if still dirty.
         }
-        if (saver.isDirty()) {
-          try {
-            const plain = saver.getBody();
-            const { title, locked } = await encryptNoteForSession(plain, id);
-            stashEncryptedDirty({
-              noteId: id,
-              envelopeJson: locked,
-              title,
-              baseVersion: saver.getBaseVersion(),
-              path: saver.getPendingPath(),
-            });
-          } catch {
-            // If key already gone, still clear plaintext below.
-          }
-        }
+      }
+      let stashing: Promise<void> | undefined;
+      if (saver?.isDirty()) {
+        const plain = saver.getBody();
+        const baseVersion = saver.getBaseVersion();
+        const path = saver.getPendingPath();
+        stashing = ctx
+          .encrypt(plain, id)
+          .then(({ title, locked }) =>
+            stashEncryptedDirty({ noteId: id, envelopeJson: locked, title, baseVersion, path }),
+          )
+          .catch(() => {
+            // Nothing to stash with; plaintext is still cleared below.
+          });
       }
       saver?.clearMemory();
       clearPlaintextFromUi();
+      await stashing;
     });
   }, [id]);
 
@@ -392,6 +385,7 @@ export function Editor({
         if (cancelled || !lockUnlocked.value) return;
         if (err instanceof Error && err.message === "lock_required") return;
         setDecryptError("Could not decrypt this note.");
+        setLockModal((m) => (m === "remove" ? null : m));
       });
 
     return () => {
@@ -403,6 +397,7 @@ export function Editor({
   useLayoutEffect(() => {
     let cancelled = false;
     deletingRef.current = false;
+    pausedPlainRef.current = null;
     latestVersionRef.current = 0;
     envelopeRef.current = null;
     setNoteLocked(false);
@@ -744,9 +739,41 @@ export function Editor({
     saverRef.current?.move(path, bodyRef.current);
   }
 
+  /**
+   * Stops the plain saver before any lock dialog opens. An existing note saves its pending
+   * edits first (it is plain on the server already); a new note sends nothing, so its first
+   * save is the encrypted one.
+   */
+  async function pausePlainSaver() {
+    const saver = saverRef.current;
+    if (!saver || pausedPlainRef.current) return;
+    saverRef.current = null;
+    if (latestVersionRef.current > 0) await saver.flush();
+    await saver.waitIdle();
+    saver.dispose();
+    pausedPlainRef.current = { dirty: saver.isDirty(), path: saver.getPendingPath() };
+  }
+
+  /** Lock was cancelled or failed: the note stays plain, and saving resumes. */
+  function resumePlainSaver() {
+    const paused = pausedPlainRef.current;
+    if (!paused) return;
+    pausedPlainRef.current = null;
+    if (noteLockedRef.current) return;
+    const saver = buildSaver(id, latestVersionRef.current, paused.path, false);
+    if (paused.dirty) saver.edit(bodyRef.current);
+  }
+
+  function cancelLockFlow() {
+    setAfterLockAuth(null);
+    setLockModal(null);
+    resumePlainSaver();
+  }
+
   async function openLockNote() {
     closeMenu();
     ensureLockUi();
+    await pausePlainSaver();
     const state = lockMeta.value ?? (await refreshLockState());
     if (!state?.kid) {
       setAfterLockAuth("lock");
@@ -765,6 +792,13 @@ export function Editor({
     if (!lockUnlocked.value) {
       setAfterLockAuth("remove");
       setLockModal("unlock");
+    } else if (!decryptedRef.current) {
+      // Without this note's plaintext there is nothing to save in place of the envelope.
+      setLimit(
+        decryptError
+          ? "This note could not be decrypted, so its lock cannot be removed."
+          : "This note is still opening. Try again in a moment.",
+      );
     } else {
       setLockModal("remove");
     }
@@ -775,14 +809,10 @@ export function Editor({
     setLimit(null);
     setStatus("Saving");
     try {
-      const saver = saverRef.current;
-      if (saver && latestVersionRef.current > 0) {
-        await saver.flush();
-        await saver.waitIdle();
-      } else {
-        await saver?.waitIdle();
-      }
-      const nextBody = applyVisibleTitle(bodyRef.current, visibleTitle);
+      // Normally already paused when the dialog opened.
+      await pausePlainSaver();
+      const sourceBody = bodyRef.current;
+      const nextBody = withVisibleTitle(sourceBody, visibleTitle);
       const { title, locked } = await encryptNoteForSession(nextBody, id, visibleTitle);
       const res = await api.putLocked(id, {
         title,
@@ -795,39 +825,55 @@ export function Editor({
         latestVersionRef.current = res.conflict.version;
         setPath(res.conflict.path);
         void setCachedNote(res.conflict);
+        pausedPlainRef.current = null;
         if (res.conflict.locked === null) {
           bodyRef.current = res.conflict.body;
           setBody(res.conflict.body);
-          buildSaver(id, res.conflict.version, undefined, false);
         }
+        // Still a plain saver: over a note locked elsewhere it stops without sending (saver.ts).
+        buildSaver(id, res.conflict.version, undefined, false);
         setStatus("");
         setLimit("This note changed elsewhere. Review it and lock again.");
         return;
       }
+      pausedPlainRef.current = null;
       clearDraft(id);
       latestVersionRef.current = res.note.version;
       envelopeRef.current = res.note.locked;
-      bodyRef.current = nextBody;
-      setBody(nextBody);
+      // Typed while encrypting: kept, and saved encrypted below.
+      const typedSince =
+        bodyRef.current !== sourceBody ? withVisibleTitle(bodyRef.current, visibleTitle) : null;
+      bodyRef.current = typedSince ?? nextBody;
+      setBody(bodyRef.current);
+      noteLockedRef.current = true;
       setNoteLocked(true);
       setLockedTitle(res.note.title);
       setDecrypted(true);
       setDirtyLocked(false);
       setDates({ created: res.note.createdAt, updated: res.note.updatedAt });
       void setCachedNote(res.note);
-      buildSaver(id, res.note.version, undefined, true);
+      const lockedSaver = buildSaver(id, res.note.version, undefined, true);
+      if (typedSince !== null) {
+        lockedSaver.edit(typedSince);
+        setDirtyLocked(true);
+      }
       onSavedRef.current(res.note);
       void refreshLockState();
       setStatus("Saved");
     } catch (err) {
       setStatus("");
       setLimit(errorText(err, "Could not lock note."));
+      resumePlainSaver();
     }
   }
 
   async function handleConfirmRemoveLock() {
     setLockModal(null);
     setLimit(null);
+    if (!noteLockedRef.current || !decryptedRef.current) {
+      setLimit("This note could not be decrypted, so its lock cannot be removed.");
+      return;
+    }
     setStatus("Saving");
     try {
       const saver = saverRef.current;
@@ -1250,10 +1296,7 @@ export function Editor({
             setAfterLockAuth(null);
             setLockModal(next);
           }}
-          onCancel={() => {
-            setAfterLockAuth(null);
-            setLockModal(null);
-          }}
+          onCancel={cancelLockFlow}
           onAlreadySetup={() => setLockModal("unlock")}
         />
       )}
@@ -1265,10 +1308,7 @@ export function Editor({
             setAfterLockAuth(null);
             setLockModal(next);
           }}
-          onCancel={() => {
-            setAfterLockAuth(null);
-            setLockModal(null);
-          }}
+          onCancel={cancelLockFlow}
         />
       )}
 
@@ -1277,11 +1317,11 @@ export function Editor({
           body={body}
           isExisting={latestVersionRef.current > 0}
           onConfirm={(title) => void handleConfirmLock(title)}
-          onCancel={() => setLockModal(null)}
+          onCancel={cancelLockFlow}
         />
       )}
 
-      {lockUi && lockModal === "remove" && (
+      {lockUi && lockModal === "remove" && decrypted && (
         <lockUi.RemoveLockDialog
           title={noteTitle}
           onConfirm={() => void handleConfirmRemoveLock()}

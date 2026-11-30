@@ -75,8 +75,8 @@ export interface NoteStore {
   deletePasskeyWrap(userId: string, id: string): Promise<"deleted" | "not_found" | "forbidden">;
   /** Hard-deletes up to `limit` locked notes (live and trashed) for this user. */
   eraseLockedNotes(userId: string, limit: number): Promise<number>;
-  /** Deletes all lock wraps for this user. */
-  deleteAllLockWraps(userId: string): Promise<void>;
+  /** Deletes all lock wraps for this user unless a locked note remains. True when none are left. */
+  deleteAllLockWraps(userId: string): Promise<boolean>;
   /** Merges FTS5 segments so deleted plaintext tokens from newly locked notes are purged. */
   mergeNotesFts(): Promise<void>;
 

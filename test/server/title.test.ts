@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toFtsQuery } from "../../src/server/store/fts.js";
 import { deriveTitle, makeSnippet } from "../../src/server/title.js";
+import { withVisibleTitle } from "../../src/shared/title.js";
 
 describe("title and fts helpers", () => {
   it("derives title from first non-blank line", () => {
@@ -22,5 +23,15 @@ describe("title and fts helpers", () => {
     expect(toFtsQuery('milk "eggs')).toBe('"milk" """eggs"*');
     expect(toFtsQuery("   ")).toBeNull();
     expect(toFtsQuery("hello")).toBe('"hello"*');
+  });
+
+  it("locks under a new visible title without touching the body", () => {
+    const body = "# sk-live-123 secret\nmore";
+    expect(withVisibleTitle(body, "sk-live-123 secret")).toBe(body);
+    const locked = withVisibleTitle(body, "Bank key");
+    expect(locked).toBe("# Bank key\n# sk-live-123 secret\nmore");
+    expect(deriveTitle(locked)).toBe("Bank key");
+    expect(withVisibleTitle("", "Bank key")).toBe("# Bank key");
+    expect(withVisibleTitle("plain first line", "Other")).toBe("# Other\nplain first line");
   });
 });

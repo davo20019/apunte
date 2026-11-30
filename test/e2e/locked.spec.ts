@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Request, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 
 async function inspectClientStorage(page: Page): Promise<{ local: string; idb: string }> {
@@ -56,6 +56,7 @@ test("locked notes end-to-end: PRF passkey, password/recovery, leak checks, tras
 }) => {
   const SECRET = "hunter2-super-secret-token";
   const LOCK_PW = "correct-horse-battery";
+  const NEW_LOCK_PW = "staple-battery-horse-correct";
 
   // Install Playwright clock before first navigation so setTimeout/Date.now can be fast-forwarded.
   await page.clock.install();
@@ -115,7 +116,19 @@ test("locked notes end-to-end: PRF passkey, password/recovery, leak checks, tras
   const lastGroup = recoveryCode.split("-").at(-1) ?? "";
   await page.getByLabel("Type the last 4 characters to confirm").fill(lastGroup.toLowerCase());
   await expect(finishBtn).toBeEnabled();
+  // The first setup reaches the server but its response is lost; the retry gets 409
+  // already_setup for this very key and must count as done, not "set up elsewhere".
+  let setupDropped = false;
+  await page.route("**/api/lock/setup", async (route) => {
+    if (setupDropped) return route.continue();
+    setupDropped = true;
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
   await finishBtn.click();
+  await expect(page.getByText("Could not finish setup. Check your connection")).toBeVisible();
+  await finishBtn.click();
+  await page.unroute("**/api/lock/setup");
 
   // Lock confirmation dialog: verify attachment warning + edit visible title before locking.
   await expect(page.getByRole("heading", { name: "Lock this note?" })).toBeVisible();
@@ -155,6 +168,31 @@ test("locked notes end-to-end: PRF passkey, password/recovery, leak checks, tras
   await expect(lockedRow).toBeVisible();
   await search.fill("");
 
+  // 3b. Locking a brand-new note while its first plain save is still pending: the save
+  // timer must not fire during the dialog, so the only PUT is the encrypted one.
+  const freshPuts: string[] = [];
+  const recordPut = (req: Request) => {
+    if (req.method() === "PUT" && req.url().includes("/api/notes/")) {
+      freshPuts.push(req.postData() ?? "");
+    }
+  };
+  page.on("request", recordPut);
+  await page.getByRole("button", { name: "New note" }).click();
+  await editor.fill("# Fresh lock\nfresh-note-leak-check");
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Lock note" }).click();
+  await expect(page.getByRole("heading", { name: "Lock this note?" })).toBeVisible();
+  // Longer than the 1 s save debounce.
+  await page.waitForTimeout(1500);
+  await page.getByRole("button", { name: "Lock note", exact: true }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
+  await page.waitForTimeout(1500);
+  page.off("request", recordPut);
+  expect(freshPuts).toHaveLength(1);
+  expect(freshPuts[0]).toContain('"locked"');
+  expect(freshPuts[0]).not.toContain("fresh-note-leak-check");
+  await page.getByRole("button", { name: "Back to list" }).click();
+
   // 4. Open locked note, manually lock, verify DOM + storage cleared, then unlock with passkey.
   await lockedRow.click();
   await expect(page.locator(".editor-preview")).toContainText(SECRET);
@@ -166,6 +204,45 @@ test("locked notes end-to-end: PRF passkey, password/recovery, leak checks, tras
 
   await page.getByRole("button", { name: "Unlock with passkey" }).click();
   await expect(page.locator(".editor-preview")).toContainText(SECRET);
+  // The edited visible title went in as a new first line; the original one is still there.
+  await expect(page.locator(".editor-preview")).toContainText("Bitmart key leakme");
+
+  // 4b. A locked note that fails to decrypt must not offer to remove its lock: that would
+  // save an empty body over the envelope.
+  const brokenId = await page.evaluate(async () => {
+    const lock = (await (await fetch("/api/lock")).json()) as { kid: string };
+    const b64 = (n: number) =>
+      btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n))));
+    const id = crypto.randomUUID();
+    const env = JSON.stringify({ v: 1, kid: lock.kid, iv: b64(12), ct: b64(48) });
+    await fetch(`/api/notes/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Broken lock", locked: env, version: 0 }),
+    });
+    history.pushState(null, "", `/n/${id}`);
+    dispatchEvent(new PopStateEvent("popstate"));
+    return id;
+  });
+  await expect(page.getByText("Could not decrypt this note.")).toBeVisible();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Remove lock" }).click();
+  await expect(page.getByText("This note could not be decrypted")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Remove lock from/ })).toHaveCount(0);
+  const broken = (await page.evaluate(async (id) => {
+    const r = await fetch(`/api/notes/${id}`);
+    const note = (await r.json()) as { locked: string | null };
+    // Out of the way of the exports below.
+    await fetch(`/api/notes/${id}`, { method: "DELETE" });
+    await fetch(`/api/trash/${id}`, { method: "DELETE" });
+    return note;
+  }, brokenId)) as { locked: string | null };
+  expect(typeof broken.locked).toBe("string");
+  await page.evaluate((id) => {
+    history.pushState(null, "", `/n/${id}`);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, noteId);
+  await expect(page.locator(".editor-preview")).toContainText(SECRET);
 
   // 5. Second browser context (no local passkey hint): password unlock + recovery code unlock.
   const cookies = await context.cookies();
@@ -174,7 +251,22 @@ test("locked notes end-to-end: PRF passkey, password/recovery, leak checks, tras
   const page2 = await ctx2.newPage();
   await page2.goto(`${baseURL}/n/${noteId}`);
   await expect(page2.getByLabel("Lock password")).toBeVisible();
-  await page2.getByLabel("Lock password").fill(LOCK_PW);
+
+  // The lock password changes on device 1 after device 2 loaded its lock state: the new
+  // password must work on device 2 without a reload.
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Change lock password" }).click();
+  await page.getByRole("button", { name: "Verify with passkey" }).click();
+  await page.getByLabel("New lock password (10+ characters)").fill(NEW_LOCK_PW);
+  await page.getByLabel("Confirm new lock password").fill(NEW_LOCK_PW);
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect(page.getByRole("heading", { name: "Change lock password" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to notes" }).click();
+  await lockedRow.click();
+  await expect(page.locator(".editor-preview")).toContainText(SECRET);
+
+  await page2.getByLabel("Lock password").fill(NEW_LOCK_PW);
   await page2.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(page2.getByText("Unlock with this device’s passkey next time?")).toBeVisible();
   await page2.getByRole("button", { name: "Not now" }).click();

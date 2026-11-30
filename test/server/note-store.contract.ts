@@ -677,13 +677,16 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
         });
         expect(await store.countLockedNotes(userId)).toBe(2);
         expect(await store.countLockedNotes("someone-else")).toBe(0);
+        // Wraps stay while any locked note (live or deleted) is left.
+        expect(await store.deleteAllLockWraps(userId)).toBe(false);
+        expect((await store.listLockWraps(userId)).length).toBeGreaterThan(0);
         expect(await store.eraseLockedNotes("someone-else", 10)).toBe(0);
         expect(await store.eraseLockedNotes(userId, 1)).toBe(1);
         expect(await store.eraseLockedNotes(userId, 10)).toBe(1);
         expect(await store.eraseLockedNotes(userId, 10)).toBe(0);
         expect(await store.countLockedNotes(userId)).toBe(0);
         expect((await store.getNote(userId, plainId))?.body).toBe("# Plain");
-        await store.deleteAllLockWraps(userId);
+        expect(await store.deleteAllLockWraps(userId)).toBe(true);
         expect(await store.listLockWraps(userId)).toEqual([]);
         await store.mergeNotesFts();
       });

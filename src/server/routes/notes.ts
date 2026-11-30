@@ -146,7 +146,14 @@ export function notesRoutes(deps: Deps): Hono<{ Variables: { principal: Principa
         return c.json({ error: "too_large" }, 413);
       }
       input = { id, body, baseVersion: data.version, actor, now: deps.now() };
-      if (data.unlock === true) input.unlock = true;
+      if (data.unlock === true) {
+        // An empty body cannot be the decrypted note: refuse it rather than wipe the note.
+        if (body.trim() === "") {
+          const existing = await deps.notes.getNoteAny(principal.userId, id);
+          if (existing?.locked) return c.json({ error: "empty_unlock" }, 400);
+        }
+        input.unlock = true;
+      }
     }
 
     // Import metadata: write tokens (the import scripts) and sessions (the in-app importer).

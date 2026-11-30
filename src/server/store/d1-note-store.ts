@@ -967,8 +967,22 @@ export class D1NoteStore implements NoteStore {
     return results.length;
   }
 
-  async deleteAllLockWraps(userId: string): Promise<void> {
-    await this.db.prepare("DELETE FROM lock_wraps WHERE user_id = ?").bind(userId).run();
+  async deleteAllLockWraps(userId: string): Promise<boolean> {
+    // Only once no locked note is left, live or in Recently deleted: a note locked during a
+    // reset keeps the wraps it needs.
+    await this.db
+      .prepare(
+        `DELETE FROM lock_wraps WHERE user_id = ? AND NOT EXISTS (
+           SELECT 1 FROM notes WHERE user_id = ? AND locked IS NOT NULL
+         )`,
+      )
+      .bind(userId, userId)
+      .run();
+    const left = await this.db
+      .prepare("SELECT 1 AS one FROM lock_wraps WHERE user_id = ? LIMIT 1")
+      .bind(userId)
+      .first<{ one: number }>();
+    return left === null;
   }
 
   async mergeNotesFts(): Promise<void> {

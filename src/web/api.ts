@@ -56,6 +56,8 @@ const ERROR_COPY: Record<string, string> = {
   confirm_required: "Type RESET to confirm.",
   too_large: "This note is too large to save.",
   lock_required: "Unlock your locked notes to save changes.",
+  reset_busy: "Locked notes changed during the reset. Try again.",
+  empty_unlock: "Open this note unlocked before removing its lock.",
 };
 
 /** The server's `{ error }` code, or null when the failure was not an API error. */
