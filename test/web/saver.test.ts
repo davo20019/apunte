@@ -4,11 +4,12 @@ import { ApiError, type api } from "../../src/web/api.js";
 import { loadDraft, saveDraft } from "../../src/web/drafts.js";
 import { createSaver, resumeDrafts } from "../../src/web/saver.js";
 
-const note = (body = "Title", version = 2): Note => ({
+const note = (body = "Title", version = 2, locked: string | null = null): Note => ({
   id: "note",
   userId: "owner",
   title: "Title",
   body,
+  locked,
   version,
   path: null,
   source: null,
@@ -109,15 +110,28 @@ describe("saver", () => {
     expect(put).toHaveBeenCalledTimes(1);
   });
 
-  it("retains a draft on 413 without automatic retries", async () => {
-    const { saver, put, onStatus } = setup();
-    put.mockRejectedValue(new ApiError(413, { error: "too_large" }));
+  it("retains a draft on 413 too_large without automatic retries and reports onError", async () => {
+    const put = vi
+      .fn<typeof api.put>()
+      .mockRejectedValue(new ApiError(413, { error: "too_large" }));
+    const onStatus = vi.fn();
+    const onError = vi.fn();
+    const saver = createSaver({
+      id: "note",
+      baseVersion: 1,
+      put,
+      newId: () => "copy",
+      onStatus,
+      onConflict: vi.fn(),
+      onError,
+    });
     saver.edit("local");
     await saver.flush();
     await vi.advanceTimersByTimeAsync(100000);
     expect(put).toHaveBeenCalledTimes(1);
     expect(loadDraft("note")?.body).toBe("local");
-    expect(onStatus).toHaveBeenLastCalledWith("Not saved — retrying");
+    expect(onError).toHaveBeenCalledExactlyOnceWith("too_large");
+    expect(onStatus).toHaveBeenLastCalledWith("");
   });
 
   it("stops on 402, keeps the draft and reports the plan ended once", async () => {
@@ -399,5 +413,123 @@ describe("resumeDrafts", () => {
     await resumeDrafts(put, () => "copy");
     expect(loadDraft("note")).not.toBeNull();
     expect(loadDraft("other")).toBeNull();
+  });
+
+  it("drops stale drafts for notes in lockedIds without calling put", async () => {
+    saveDraft({ id: "locked-note", body: "stale plain", baseVersion: 1, at: 1 });
+    saveDraft({ id: "plain-note", body: "ok plain", baseVersion: 1, at: 1 });
+    const { put } = setup();
+    await resumeDrafts(put, () => "copy", undefined, null, new Set(["locked-note"]));
+    expect(put).toHaveBeenCalledExactlyOnceWith("plain-note", "ok plain", 1);
+    expect(loadDraft("locked-note")).toBeNull();
+    expect(loadDraft("plain-note")).toBeNull();
+  });
+
+  it("drops stale drafts on 409 locked without creating a plaintext conflict copy", async () => {
+    saveDraft({ id: "note", body: "stale plain", baseVersion: 1, at: 1 });
+    const { put, onConflict } = setup();
+    put.mockRejectedValueOnce(new ApiError(409, { error: "locked" }));
+    await resumeDrafts(put, () => "copy", onConflict);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(loadDraft("note")).toBeNull();
+    expect(onConflict).not.toHaveBeenCalled();
+  });
+});
+
+describe("saver: locked notes (noPersist, stop codes, memory helpers)", () => {
+  it("never writes to localStorage in noPersist mode and exposes memory state helpers", async () => {
+    const put = vi.fn<typeof api.put>().mockRejectedValueOnce(new Error("offline"));
+    const saver = createSaver({
+      id: "locked-1",
+      baseVersion: 2,
+      path: "Vault",
+      noPersist: true,
+      put,
+      newId: () => "copy-1",
+      onStatus: vi.fn(),
+      onConflict: vi.fn(),
+    });
+    expect(saver.isDirty()).toBe(false);
+    expect(saver.getBaseVersion()).toBe(2);
+    expect(saver.getPendingPath()).toBe("Vault");
+
+    saver.edit("secret body");
+    expect(localStorage.length).toBe(0);
+    expect(saver.isDirty()).toBe(true);
+    expect(saver.getBody()).toBe("secret body");
+
+    await saver.flush();
+    expect(localStorage.length).toBe(0);
+    expect(saver.isDirty()).toBe(true);
+
+    saver.clearMemory();
+    expect(saver.isDirty()).toBe(false);
+    expect(saver.getBody()).toBe("");
+    expect(saver.getPendingPath()).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stops retrying on 409 locked and lock_required without creating a plaintext conflict copy", async () => {
+    for (const err of [new ApiError(409, { error: "locked" }), new Error("lock_required")]) {
+      const put = vi.fn<typeof api.put>().mockRejectedValue(err);
+      const onError = vi.fn();
+      const onConflict = vi.fn();
+      const onStatus = vi.fn();
+      const saver = createSaver({
+        id: "note",
+        baseVersion: 1,
+        noPersist: true,
+        put,
+        newId: () => "copy",
+        onStatus,
+        onConflict,
+        onError,
+      });
+      saver.edit("sensitive text");
+      await saver.flush();
+      await vi.advanceTimersByTimeAsync(100000);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(onConflict).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledOnce();
+      expect(saver.isDirty()).toBe(true);
+      expect(saver.getBody()).toBe("sensitive text");
+      expect(localStorage.length).toBe(0);
+    }
+  });
+
+  it("saves conflict copy via the custom encrypted put callback with copyId and zero localStorage writes", async () => {
+    const serverLocked = note(
+      "Title",
+      5,
+      '{"v":1,"kid":"k1","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA=="}',
+    );
+    const seenIds: string[] = [];
+    const put = vi.fn<typeof api.put>().mockImplementation(async (targetId, nextBody, version) => {
+      seenIds.push(targetId);
+      if (targetId === "note") return { ok: false, conflict: serverLocked };
+      return {
+        ok: true,
+        note: { ...serverLocked, id: targetId, body: nextBody, version: version + 1 },
+      };
+    });
+    const onConflict = vi.fn();
+    const saver = createSaver({
+      id: "note",
+      baseVersion: 1,
+      noPersist: true,
+      put,
+      newId: () => "copy-encrypted-id",
+      onStatus: vi.fn(),
+      onConflict,
+    });
+    saver.edit("# Title\nlocal secret");
+    await saver.flush();
+    expect(seenIds).toEqual(["note", "copy-encrypted-id"]);
+    expect(onConflict).toHaveBeenCalledWith(
+      { id: "copy-encrypted-id", title: "Title (conflict copy)" },
+      serverLocked,
+      false,
+    );
+    expect(localStorage.length).toBe(0);
   });
 });

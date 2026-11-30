@@ -23,7 +23,28 @@ export async function getCachedList(): Promise<NoteSummary[] | null> {
 
 export async function setCachedList(n: NoteSummary[]): Promise<void> {
   try {
-    await set(listKey, n);
+    const sanitized = n.map((s) => (s.locked && s.snippet ? { ...s, snippet: "" } : s));
+    await set(listKey, sanitized);
+    const lockedIds = new Set(sanitized.filter((s) => s.locked).map((s) => s.id));
+    if (lockedIds.size > 0) {
+      await mutate(async () => {
+        const ids = (await get<string[]>(indexKey)) ?? [];
+        const kept: string[] = [];
+        let changed = false;
+        for (const id of ids) {
+          if (lockedIds.has(id)) {
+            const cached = await get<Note>(noteKey(id));
+            if (cached && cached.locked === null) {
+              await del(noteKey(id));
+              changed = true;
+              continue;
+            }
+          }
+          kept.push(id);
+        }
+        if (changed) await set(indexKey, kept);
+      });
+    }
   } catch {
     // Storage is optional.
   }
@@ -55,10 +76,12 @@ export async function getCachedNote(id: string): Promise<Note | null> {
 }
 
 export function setCachedNote(n: Note): Promise<void> {
+  // Never store decrypted plaintext in IndexedDB for locked notes: keep title-only body + envelope.
+  const entry = n.locked !== null ? { ...n, body: n.title } : n;
   return mutate(async () => {
-    const ids = ((await get<string[]>(indexKey)) ?? []).filter((id) => id !== n.id);
-    ids.push(n.id);
-    await set(noteKey(n.id), n);
+    const ids = ((await get<string[]>(indexKey)) ?? []).filter((id) => id !== entry.id);
+    ids.push(entry.id);
+    await set(noteKey(entry.id), entry);
     const evicted = ids.splice(0, Math.max(0, ids.length - 50));
     for (const id of evicted) await del(noteKey(id));
     await set(indexKey, ids);
