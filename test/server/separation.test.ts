@@ -1,15 +1,17 @@
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { hashToken, newToken } from "../../src/server/auth/tokens.js";
+import type { LockStateResponse } from "../../src/shared/lock.js";
 import { addUser, testApp } from "./helpers.js";
 import { cookieFrom, hostedWorld, YEAR } from "./hosted-flow.js";
 import { HOSTED_APP_URL } from "./hosted-helpers.js";
+import { envelope, newKid, setupBody, storeWraps, wrapBody } from "./lock-fixtures.js";
 
 // Every route the app registers, and how this file covers it. The first test
 // fails when a route exists that is not named here: add it, then add its checks.
 //   notes     - reads and writes a user's notes
 //   files     - reads and writes a user's files
-//   settings  - tokens and passkeys, session only
+//   settings  - tokens, passkeys and lock wraps, session only
 //   public    - answers without knowing the caller; must carry no user data
 //   guard     - middleware only, no data of its own
 const ROUTES: Record<string, "notes" | "files" | "settings" | "public" | "guard"> = {
@@ -45,6 +47,14 @@ const ROUTES: Record<string, "notes" | "files" | "settings" | "public" | "guard"
   "DELETE /api/trash": "notes",
   "DELETE /api/trash/:id": "notes",
   "GET /api/export": "notes",
+  "ALL /api/lock/*": "guard",
+  "GET /api/lock": "settings",
+  "POST /api/lock/setup": "settings",
+  "POST /api/lock/wraps": "settings",
+  "PUT /api/lock/wraps/password": "settings",
+  "PUT /api/lock/wraps/recovery": "settings",
+  "DELETE /api/lock/wraps/:id": "settings",
+  "POST /api/lock/reset": "notes",
   "GET /api/files": "files",
   "PUT /api/files/*": "files",
   "DELETE /api/files/*": "files",
@@ -80,9 +90,13 @@ const NOTE_A = "00000000-0000-4000-8000-00000000000a";
 // A's note in Recently deleted.
 const TRASHED_A = "00000000-0000-4000-8000-0000000000da";
 const UNKNOWN = "00000000-0000-4000-8000-0000000000ff";
+// A's locked note, live, and one in Recently deleted.
+const LOCKED_A = "00000000-0000-4000-8000-00000000001c";
+const LOCKED_TRASHED_A = "00000000-0000-4000-8000-00000000001d";
 const FILE_A = "private/a.txt";
 const SECRET = "xylophone";
 const BODY_A = `# Alpha plans\n${SECRET} zebra`;
+const LOCKED_TITLE_A = `Alpha plans locked ${SECRET}`;
 const FOLDER_A = `Shared/${SECRET}`;
 const FILE_A_TEXT = `${SECRET} file of A`;
 
@@ -137,6 +151,25 @@ async function world() {
     createdAt: now,
   });
 
+  // A's lock: password, recovery and a wrap for A's passkey; one locked note live, one deleted.
+  const kidA = newKid();
+  const wrapsA = storeWraps(a.userId, kidA, now, ["passkey-a"]);
+  expect(await deps.notes.setupLock(a.userId, wrapsA)).toBe(true);
+  for (const id of [LOCKED_A, LOCKED_TRASHED_A]) {
+    const res = await deps.notes.saveNote(a.userId, {
+      id,
+      body: LOCKED_TITLE_A,
+      title: LOCKED_TITLE_A,
+      locked: envelope(kidA),
+      baseVersion: 0,
+      actor: "owner",
+      path: FOLDER_A,
+      now,
+    });
+    expect(res.ok).toBe(true);
+  }
+  await deps.notes.deleteNote(a.userId, LOCKED_TRASHED_A, now);
+
   const b = await addUser(deps);
   // Two, so deleting one of B's own would be allowed: a refusal is about A's id.
   for (const id of ["passkey-b1", "passkey-b2"]) {
@@ -161,15 +194,23 @@ async function world() {
       user: await deps.notes.getUser(a.userId),
       tokens: (await deps.notes.listTokens(a.userId)).map((t) => [t.id, t.revokedAt]),
       passkeys: (await deps.notes.listPasskeys(a.userId)).map((p) => p.id),
+      wraps: await deps.notes.listLockWraps(a.userId),
+      locked: await deps.notes.getNoteAny(a.userId, LOCKED_A),
+      lockedTrashed: await deps.notes.getNoteAny(a.userId, LOCKED_TRASHED_A),
+      lockedCount: await deps.notes.countLockedNotes(a.userId),
     };
   }
   const before = await snapshotA();
   expect(before.note?.body).toBe(BODY_A);
+  expect(before.wraps).toHaveLength(3);
+  expect(before.lockedCount).toBe(2);
   expect(before.file).toBe(FILE_A_TEXT);
 
   return {
     app,
     deps,
+    kidA,
+    wrapsA,
     a: { ...a, extraToken: extra.plain },
     b,
     async expectAUnchanged() {
@@ -536,6 +577,114 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
       await w.expectAUnchanged();
     });
 
+    it("lock: A's wraps, kid and locked notes are out of reach", async () => {
+      const w = await world();
+      const state = await clean(req(w, cred, "GET", "/api/lock"));
+      if (isSession) {
+        expect(JSON.parse(state.text)).toEqual({
+          userId: w.b.userId,
+          kid: null,
+          wraps: [],
+          lockedCount: 0,
+        });
+      } else {
+        expect(state.status).toBe(403);
+      }
+      expect(state.text).not.toContain(w.kidA);
+
+      // A's locked note is not there for B, by id, list or search.
+      for (const id of [LOCKED_A, LOCKED_TRASHED_A]) {
+        const got = await clean(req(w, cred, "GET", `/api/notes/${id}`));
+        expect(got.status).toBe(404);
+      }
+      const search = await clean(req(w, cred, "GET", "/api/notes?q=locked"));
+      expect(JSON.parse(search.text)).toEqual({ notes: [], nextCursor: null });
+
+      // Nothing B sends under A's kid, wrap ids or passkey touches A.
+      const tries: [string, string, Record<string, unknown>?][] = [
+        ["POST", "/api/lock/wraps", wrapBody("passkey", w.kidA, { credentialId: "passkey-a" })],
+        ["PUT", "/api/lock/wraps/password", wrapBody("password", w.kidA)],
+        ["PUT", "/api/lock/wraps/recovery", wrapBody("recovery", w.kidA)],
+        ...w.wrapsA.map((wrap): [string, string] => ["DELETE", `/api/lock/wraps/${wrap.id}`]),
+        ["POST", "/api/lock/reset", { confirm: "RESET" }],
+        ["PUT", `/api/notes/${LOCKED_A}`, { title: "t", locked: envelope(w.kidA), version: 1 }],
+        ["PUT", `/api/notes/${LOCKED_A}`, { body: "# x", version: 1, unlock: true }],
+        ["PUT", `/api/notes/${LOCKED_A}?force=1`, { body: "# x", version: 1 }],
+      ];
+      for (const [method, path, body] of tries) {
+        const res = await clean(req(w, cred, method, path, body));
+        if (path.includes("force")) {
+          // A plain write: refused like a note that is not there, never as "locked".
+          expect(res.status).toBe(canWrite ? 409 : 403);
+          if (canWrite) expect(JSON.parse(res.text).note.userId).toBe(w.b.userId);
+        } else if (!isSession) {
+          expect([method, path, res.status]).toEqual([method, path, 403]);
+        } else if (path === "/api/lock/reset") {
+          expect(JSON.parse(res.text)).toEqual({ deleted: 0 });
+        } else if (path.startsWith("/api/lock/wraps/") && method === "DELETE") {
+          expect(res.status).toBe(404);
+        } else if (path.endsWith(LOCKED_A)) {
+          // B has no lock: a locked save needs one; a plain save is an absent-note conflict.
+          expect([404, 409]).toContain(res.status);
+          expect(res.text).not.toContain(w.kidA);
+        } else {
+          expect([method, path, res.status]).toEqual([method, path, 404]);
+          expect(JSON.parse(res.text)).toEqual({ error: "not_setup" });
+        }
+        await w.expectAUnchanged();
+      }
+      if (!isSession) return;
+
+      // Set up B's own lock: A's passkey still cannot carry one of B's wraps.
+      const kidB = newKid();
+      const foreign = await clean(
+        req(w, cred, "POST", "/api/lock/setup", setupBody(kidB, ["passkey-a"])),
+      );
+      expect(JSON.parse(foreign.text)).toEqual({ error: "invalid_credential" });
+      const setup = await clean(req(w, cred, "POST", "/api/lock/setup", setupBody(kidB)));
+      expect(setup.status).toBe(200);
+      const attach = await clean(
+        req(
+          w,
+          cred,
+          "POST",
+          "/api/lock/wraps",
+          wrapBody("passkey", kidB, { credentialId: "passkey-a" }),
+        ),
+      );
+      expect(JSON.parse(attach.text)).toEqual({ error: "invalid_credential" });
+      const own = await clean(
+        req(
+          w,
+          cred,
+          "POST",
+          "/api/lock/wraps",
+          wrapBody("passkey", kidB, { credentialId: "passkey-b1" }),
+        ),
+      );
+      expect(own.status).toBe(200);
+      for (const wrap of w.wrapsA) {
+        const del = await clean(req(w, cred, "DELETE", `/api/lock/wraps/${wrap.id}`));
+        expect(del.status).toBe(404);
+      }
+      // B locking a note under A's locked id is refused like any taken id.
+      const takeover = await clean(
+        req(w, cred, "PUT", `/api/notes/${LOCKED_A}`, {
+          title: "mine",
+          locked: envelope(kidB),
+          version: 0,
+        }),
+      );
+      expect(takeover.status).toBe(409);
+      const reset = await clean(req(w, cred, "POST", "/api/lock/reset", { confirm: "RESET" }));
+      expect(JSON.parse(reset.text)).toEqual({ deleted: 0 });
+      const mine = JSON.parse(
+        (await clean(req(w, cred, "GET", "/api/lock"))).text,
+      ) as LockStateResponse;
+      expect(mine).toEqual({ userId: w.b.userId, kid: null, wraps: [], lockedCount: 0 });
+      await w.expectAUnchanged();
+    });
+
     it("mcp: no tool sees or changes A's note", async () => {
       const w = await world();
       if (isSession) {
@@ -565,6 +714,18 @@ describe.each<Cred>(["cookie", "readToken", "writeToken"])(
       expect(got.isError).toBe(true);
       const gotUnknown = await tool(w, token, "get_note", { id: UNKNOWN });
       expect(got.content).toEqual(gotUnknown.content);
+      const gotLocked = await tool(w, token, "get_note", { id: LOCKED_A });
+      expect(gotLocked.content).toEqual(gotUnknown.content);
+      if (canWrite) {
+        const lockedUpdate = await tool(w, token, "update_note", {
+          id: LOCKED_A,
+          body: "# x",
+          version: 1,
+        });
+        expect(lockedUpdate.content[0]?.text).toBe("Note not found");
+        const lockedAppend = await tool(w, token, "append_to_note", { id: LOCKED_A, text: "x" });
+        expect(lockedAppend.content[0]?.text).toBe("Note not found");
+      }
 
       for (const version of [1, 2, 99]) {
         const updated = await tool(w, token, "update_note", {
@@ -610,6 +771,7 @@ describe("the other way round", () => {
     expect(((await search.json()) as { notes: unknown[] }).notes).toEqual([]);
     const listA = await w.app.request(`${ORIGIN}/api/notes`, { headers: asA });
     expect(((await listA.json()) as { notes: { id: string }[] }).notes.map((n) => n.id)).toEqual([
+      LOCKED_A,
       NOTE_A,
     ]);
     // B's deleted note stays in B's Recently deleted.
@@ -618,9 +780,9 @@ describe("the other way round", () => {
       headers: { Cookie: w.b.cookie, Origin: ORIGIN },
     });
     const trashA = await w.app.request(`${ORIGIN}/api/trash`, { headers: asA });
-    expect(((await trashA.json()) as { notes: { id: string }[] }).notes.map((n) => n.id)).toEqual([
-      TRASHED_A,
-    ]);
+    expect(
+      ((await trashA.json()) as { notes: { id: string }[] }).notes.map((n) => n.id).sort(),
+    ).toEqual([TRASHED_A, LOCKED_TRASHED_A].sort());
     const restoreB = await w.app.request(`${ORIGIN}/api/notes/${noteB}/restore`, {
       method: "POST",
       headers: asA,

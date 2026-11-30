@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NoteStore } from "../../src/server/store/note-store.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 export function runNoteStoreContract(name: string, make: () => Promise<NoteStore>) {
   describe(`${name} NoteStore contract`, () => {
@@ -80,7 +81,7 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
         now: 3000,
       });
       expect(stale.ok).toBe(false);
-      if (!stale.ok) {
+      if (!stale.ok && stale.reason === "conflict") {
         expect(stale.conflict.version).toBe(2);
         expect(stale.conflict.body).toBe("# V2\ntwo");
       }
@@ -108,7 +109,7 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
         now: 2000,
       });
       expect(dup.ok).toBe(false);
-      if (!dup.ok) {
+      if (!dup.ok && dup.reason === "conflict") {
         expect(dup.conflict.title).toBe("First");
       }
     });
@@ -134,7 +135,7 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
         now: 2000,
       });
       expect(res.ok).toBe(false);
-      if (!res.ok) {
+      if (!res.ok && res.reason === "conflict") {
         expect(res.conflict.deletedAt).toBe(1500);
       }
     });
@@ -375,7 +376,7 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
             force,
           });
           expect(res.ok).toBe(false);
-          if (!res.ok) {
+          if (!res.ok && res.reason === "conflict") {
             expect(res.conflict).toMatchObject({ id, userId: u2, body: "", version: 0 });
           }
           expect(await store.getNote(u1, id)).toEqual(before);
@@ -559,6 +560,223 @@ export function runNoteStoreContract(name: string, make: () => Promise<NoteStore
       const revoked = await store.findTokenByHash("hash-abc");
       expect(revoked).not.toBeNull();
       expect(revoked?.revokedAt).toBe(3000);
+    });
+
+    describe("locked notes", () => {
+      const L1 = "00000000-0000-4000-8000-0000000000c1";
+      const L2 = "00000000-0000-4000-8000-0000000000c2";
+
+      async function lockedWorld() {
+        const store = await make();
+        const userId = await store.ensureOwner(1000);
+        const kid = newKid();
+        expect(await store.setupLock(userId, storeWraps(userId, kid, 1000))).toBe(true);
+        const lock = (id: string, baseVersion: number, title = "Secret title") =>
+          store.saveNote(userId, {
+            id,
+            body: title,
+            title,
+            locked: envelope(kid),
+            baseVersion,
+            actor: "owner",
+            now: 2000,
+          });
+        return { store, userId, kid, lock };
+      }
+
+      it("stores the title as body, maps locked, and never echoes a snippet", async () => {
+        const { store, userId, lock } = await lockedWorld();
+        await store.saveNote(userId, {
+          id: L1,
+          body: "# Secret title\nzanzibar hunter2",
+          baseVersion: 0,
+          actor: "owner",
+          now: 1500,
+        });
+        const plain = await store.getNote(userId, L1);
+        expect(plain?.locked).toBeNull();
+        const res = await lock(L1, 1);
+        expect(res.ok).toBe(true);
+        const note = await store.getNote(userId, L1);
+        expect(note).toMatchObject({ title: "Secret title", body: "Secret title", version: 2 });
+        expect(note?.locked).toMatch(/^\{"v":1/);
+        expect((await store.listNotes(userId, { q: "zanzibar", limit: 10 })).notes).toEqual([]);
+        const hit = await store.listNotes(userId, { q: "Secret", limit: 10 });
+        expect(hit.notes.map((n) => [n.id, n.locked, n.snippet])).toEqual([[L1, true, ""]]);
+        const all = await store.listNotes(userId, { limit: 10 });
+        expect(all.notes[0]).toMatchObject({ locked: true, snippet: "" });
+        expect((await store.allNotes(userId, null, 10)).notes[0]?.locked).toBe(note?.locked);
+        await store.deleteNote(userId, L1, 3000);
+        const trash = await store.listTrash(userId, { since: 0, limit: 10 });
+        expect(trash.notes[0]).toMatchObject({ id: L1, locked: true, snippet: "" });
+        expect((await store.getTrashedNote(userId, L1, 0))?.locked).toBe(note?.locked);
+        expect((await store.restoreNote(userId, L1, 0))?.locked).toBe(note?.locked);
+      });
+
+      it("refuses plain saves over a locked note in every branch, except unlock", async () => {
+        const { store, userId, lock } = await lockedWorld();
+        await lock(L1, 0);
+        const before = await store.getNote(userId, L1);
+        const plain = { id: L1, body: "# Leak", actor: "agent", now: 3000 };
+        for (const extra of [
+          { baseVersion: 1 },
+          { baseVersion: 0 },
+          { baseVersion: 5 },
+          { baseVersion: 1, force: true },
+          { baseVersion: 0, force: true },
+        ]) {
+          const res = await store.saveNote(userId, { ...plain, ...extra });
+          expect(res).toEqual({ ok: false, reason: "locked" });
+        }
+        expect(await store.getNote(userId, L1)).toEqual(before);
+
+        const stale = await store.saveNote(userId, { ...plain, baseVersion: 9, unlock: true });
+        expect(stale.ok === false && stale.reason).toBe("conflict");
+        const unlocked = await store.saveNote(userId, { ...plain, baseVersion: 1, unlock: true });
+        expect(unlocked.ok && unlocked.note).toMatchObject({ locked: null, body: "# Leak" });
+      });
+
+      it("force never undeletes a locked note in Recently deleted", async () => {
+        const { store, userId, lock } = await lockedWorld();
+        await lock(L1, 0);
+        await store.deleteNote(userId, L1, 2500);
+        const before = await store.getNoteAny(userId, L1);
+        const res = await store.saveNote(userId, {
+          id: L1,
+          body: "# x",
+          baseVersion: 0,
+          actor: "agent",
+          now: 3000,
+          force: true,
+        });
+        expect(res).toEqual({ ok: false, reason: "locked" });
+        expect(await store.getNoteAny(userId, L1)).toEqual(before);
+        // A plain save on a deleted locked id is an ordinary conflict.
+        const plain = await store.saveNote(userId, {
+          id: L1,
+          body: "# x",
+          baseVersion: 1,
+          actor: "owner",
+          now: 3000,
+        });
+        expect(plain.ok === false && plain.reason).toBe("conflict");
+      });
+
+      it("counts, erases and resets locked notes, live and deleted, leaving plain ones", async () => {
+        const { store, userId, lock } = await lockedWorld();
+        await lock(L1, 0);
+        await lock(L2, 0);
+        await store.deleteNote(userId, L2, 2500);
+        const plainId = "00000000-0000-4000-8000-0000000000c3";
+        await store.saveNote(userId, {
+          id: plainId,
+          body: "# Plain",
+          baseVersion: 0,
+          actor: "owner",
+          now: 1000,
+        });
+        expect(await store.countLockedNotes(userId)).toBe(2);
+        expect(await store.countLockedNotes("someone-else")).toBe(0);
+        expect(await store.eraseLockedNotes("someone-else", 10)).toBe(0);
+        expect(await store.eraseLockedNotes(userId, 1)).toBe(1);
+        expect(await store.eraseLockedNotes(userId, 10)).toBe(1);
+        expect(await store.eraseLockedNotes(userId, 10)).toBe(0);
+        expect(await store.countLockedNotes(userId)).toBe(0);
+        expect((await store.getNote(userId, plainId))?.body).toBe("# Plain");
+        await store.deleteAllLockWraps(userId);
+        expect(await store.listLockWraps(userId)).toEqual([]);
+        await store.mergeNotesFts();
+      });
+
+      it("sets up once, even under a racing second kid", async () => {
+        const store = await make();
+        const userId = await store.ensureOwner(1000);
+        const first = storeWraps(userId, newKid(), 1000);
+        const second = storeWraps(userId, newKid(), 1000);
+        const [a, b] = await Promise.all([
+          store.setupLock(userId, first),
+          store.setupLock(userId, second),
+        ]);
+        expect([a, b].sort()).toEqual([false, true]);
+        const wraps = await store.listLockWraps(userId);
+        expect(wraps).toHaveLength(2);
+        expect(new Set(wraps.map((w) => w.kid)).size).toBe(1);
+        // Same kid again (a retried request) is refused too, with nothing added.
+        expect(await store.setupLock(userId, a ? first : second)).toBe(false);
+        expect(await store.setupLock(userId, storeWraps(userId, wraps[0]?.kid ?? "", 1000))).toBe(
+          false,
+        );
+        expect(await store.listLockWraps(userId)).toEqual(wraps);
+        expect(wraps.find((w) => w.kind === "password")?.params).toEqual({
+          kdf: "pbkdf2-sha256",
+          iterations: 600_000,
+        });
+      });
+
+      it("adds, refuses and deletes passkey wraps; replaces password and recovery", async () => {
+        const store = await make();
+        const userId = await store.ensureOwner(1000);
+        for (const [id, owner] of [
+          ["cred-1", userId],
+          ["cred-x", "someone-else"],
+        ] as const) {
+          await store.addPasskey({
+            id,
+            userId: owner,
+            publicKey: new Uint8Array([1]),
+            counter: 0,
+            name: id,
+            createdAt: 1000,
+          });
+        }
+        const kid = newKid();
+        const [pk] = storeWraps(userId, kid, 1500, ["cred-1"]).filter((w) => w.kind === "passkey");
+        if (!pk) throw new Error("no passkey wrap");
+        expect(await store.addPasskeyWrap(userId, pk)).toEqual({ ok: false, reason: "not_setup" });
+        expect(await store.setupLock(userId, storeWraps(userId, kid, 1000))).toBe(true);
+        expect(await store.addPasskeyWrap(userId, { ...pk, kid: newKid() })).toEqual({
+          ok: false,
+          reason: "kid_mismatch",
+        });
+        expect(await store.addPasskeyWrap(userId, { ...pk, credentialId: "cred-x" })).toEqual({
+          ok: false,
+          reason: "invalid_credential",
+        });
+        expect(await store.addPasskeyWrap(userId, pk)).toEqual({ ok: true });
+        expect(await store.addPasskeyWrap(userId, { ...pk, id: crypto.randomUUID() })).toEqual({
+          ok: false,
+          reason: "exists",
+        });
+
+        const wraps = await store.listLockWraps(userId);
+        expect(wraps.map((w) => w.kind)).toEqual(["password", "recovery", "passkey"]);
+        const password = wraps.find((w) => w.kind === "password");
+        if (!password) throw new Error("no password wrap");
+        expect(await store.deletePasskeyWrap(userId, password.id)).toBe("forbidden");
+        expect(await store.deletePasskeyWrap("someone-else", pk.id)).toBe("not_found");
+
+        const next = { ...password, id: crypto.randomUUID(), salt: "bmV3c2FsdG5ld3NhbHQ=" };
+        expect(await store.replaceWrap(userId, { ...next, kid: newKid() })).toEqual({
+          ok: false,
+          reason: "kid_mismatch",
+        });
+        expect(await store.replaceWrap("someone-else", next)).toEqual({
+          ok: false,
+          reason: "not_setup",
+        });
+        expect(await store.replaceWrap(userId, next)).toEqual({ ok: true });
+        const after = await store.listLockWraps(userId);
+        expect(after.filter((w) => w.kind === "password").map((w) => w.id)).toEqual([next.id]);
+        expect(after).toHaveLength(3);
+
+        // Deleting the passkey takes its wrap with it.
+        expect(await store.deletePasskey(userId, "cred-1")).toBe(true);
+        expect((await store.listLockWraps(userId)).map((w) => w.kind).sort()).toEqual([
+          "password",
+          "recovery",
+        ]);
+        expect(await store.deletePasskeyWrap(userId, pk.id)).toBe("not_found");
+      });
     });
   });
 }

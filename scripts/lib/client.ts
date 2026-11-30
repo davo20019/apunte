@@ -23,15 +23,28 @@ export class ApiClient {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
-  /** Returns "exists" when the server answers 409 (the note is already there). */
+  /** Returns "exists" when the server answers 409 (the note is already there, or locked). */
   async putNote(id: string, input: PutNoteInput, force?: boolean): Promise<"created" | "exists"> {
+    const outcome = await this.putNoteOutcome(id, input, force);
+    return outcome === "created" ? "created" : "exists";
+  }
+
+  /**
+   * Like putNote, but tells a locked note apart: "locked" when the note is there and locked.
+   * No token may change a locked note, not even with force.
+   */
+  async putNoteOutcome(
+    id: string,
+    input: PutNoteInput,
+    force?: boolean,
+  ): Promise<"created" | "exists" | "locked"> {
     const res = await this.send("PUT", `/api/notes/${id}${force ? "?force=1" : ""}`, {
       contentType: "application/json",
       body: JSON.stringify(input),
     });
     if (res.status === 409) {
-      await res.body?.cancel();
-      return "exists";
+      const answer = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      return answer?.error === "locked" ? "locked" : "exists";
     }
     await this.check(res, `PUT note ${id}`);
     await res.body?.cancel();

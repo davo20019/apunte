@@ -5,6 +5,7 @@ import { hostedRoutes } from "./hosted/index.js";
 import { mcpRoutes } from "./mcp.js";
 import { exportRoutes } from "./routes/export.js";
 import { filesRoutes } from "./routes/files.js";
+import { lockRoutes } from "./routes/lock.js";
 import { foldersRoutes, notesRoutes } from "./routes/notes.js";
 import { trashRoutes } from "./routes/trash.js";
 import type { Deps, Principal } from "./types.js";
@@ -34,6 +35,7 @@ export function createApp(
   app.route("/api/folders", foldersRoutes(deps));
   app.route("/api/trash", trashRoutes(deps));
   app.route("/api/export", exportRoutes(deps));
+  app.route("/api/lock", lockRoutes(deps));
   app.route("/", filesRoutes(deps));
 
   app.route("/mcp", mcpRoutes(deps));

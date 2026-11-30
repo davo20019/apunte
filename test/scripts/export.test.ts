@@ -1,11 +1,27 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runExport } from "../../scripts/export.js";
 import { ApiClient } from "../../scripts/lib/client.js";
 import type { Note, NoteSummary } from "../../src/server/types.js";
-import { exportPaths, rewriteLinks, uniqueName } from "../../src/shared/export.js";
+import {
+  exportPaths,
+  formatExportedLockedNote,
+  rewriteLinks,
+  uniqueName,
+} from "../../src/shared/export.js";
+import {
+  LOCK_WRAPS_FILE_NAME,
+  LOCKED_NOTES_README_NAME,
+  LOCKED_NOTES_README_TEXT,
+} from "../../src/shared/lock.js";
+
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  );
 
 function makeFakeFetch(notes: Note[], files: Map<string, Uint8Array>): typeof fetch {
   return async (input) => {
@@ -20,6 +36,7 @@ function makeFakeFetch(notes: Note[], files: Map<string, Uint8Array>): typeof fe
         updatedAt: n.updatedAt,
         updatedBy: n.updatedBy,
         snippet: "",
+        locked: n.locked !== null,
       }));
       return Response.json({ notes: summaries, nextCursor: null });
     }
@@ -102,6 +119,7 @@ describe("full export script", () => {
         createdAt: 1000,
         updatedAt: 1000,
         deletedAt: null,
+        locked: null,
       },
       {
         id: id2,
@@ -116,6 +134,7 @@ describe("full export script", () => {
         createdAt: 1001,
         updatedAt: 1001,
         deletedAt: null,
+        locked: null,
       },
       {
         id: id3,
@@ -130,6 +149,7 @@ describe("full export script", () => {
         createdAt: 1002,
         updatedAt: 1002,
         deletedAt: null,
+        locked: null,
       },
     ];
     const files = new Map<string, Uint8Array>([
@@ -161,6 +181,67 @@ describe("full export script", () => {
       expect(pic).toEqual(new Uint8Array([1, 2, 3, 4, 5]));
       const doc = await readFile(join(dir, "files/docs/readme.txt"), "utf8");
       expect(doc).toBe("hello file");
+      // No locked note, no lock files.
+      expect(await exists(join(dir, LOCKED_NOTES_README_NAME))).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("writes locked notes as .locked.json envelopes with a readme, never the wraps", async () => {
+    const plainId = "11111111-1111-4111-8111-111111111111";
+    const lockedId = "44444444-4444-4444-8444-444444444444";
+    const b64 = (n: number) => Buffer.from(new Uint8Array(n).fill(7)).toString("base64");
+    const envelope = { v: 1, kid: "kid-12345678", iv: b64(12), ct: b64(40) };
+    const base = {
+      userId: "u1",
+      source: null,
+      sourceRef: null,
+      version: 1,
+      updatedBy: "owner",
+      createdAt: 1000,
+      updatedAt: 1000,
+      deletedAt: null,
+    };
+    const notes: Note[] = [
+      {
+        ...base,
+        id: plainId,
+        title: "Index",
+        body: `# Index\n\n[Keys](/n/${lockedId})`,
+        path: null,
+        locked: null,
+      },
+      {
+        ...base,
+        id: lockedId,
+        title: "Keys",
+        body: "Keys",
+        path: "Private",
+        locked: JSON.stringify(envelope),
+      },
+    ];
+    const dir = await mkdtemp(join(tmpdir(), "apunte-export-"));
+    try {
+      const client = new ApiClient(
+        "https://apunte.example",
+        "apt_test",
+        makeFakeFetch(notes, new Map()),
+      );
+      expect(await runExport({ client, outDir: dir, log: () => {} })).toEqual({
+        notes: 2,
+        files: 0,
+      });
+      const lockedPath = "notes/private/keys-44444444.locked.json";
+      const written = await readFile(join(dir, lockedPath), "utf8");
+      expect(written).toBe(formatExportedLockedNote(notes[1] as Note));
+      expect(JSON.parse(written)).toMatchObject({ v: 1, id: lockedId, userId: "u1", envelope });
+      const index = await readFile(join(dir, "notes/index-11111111.md"), "utf8");
+      expect(index).toContain("[Keys](private/keys-44444444.locked.json)");
+      expect(await readFile(join(dir, LOCKED_NOTES_README_NAME), "utf8")).toBe(
+        LOCKED_NOTES_README_TEXT,
+      );
+      expect(await exists(join(dir, LOCK_WRAPS_FILE_NAME))).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

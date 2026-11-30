@@ -487,7 +487,13 @@ describe("runKeepImport", () => {
   it("uploads files before notes, with source and timestamps", async () => {
     const api = fakeApi("secret");
     const result = await runKeepImport({ source: e2eDir, client: clientFor(api), log: () => {} });
-    expect(result).toEqual({ importedNotes: 1, importedFiles: 1, skipped: 0, failed: [] });
+    expect(result).toEqual({
+      importedNotes: 1,
+      importedFiles: 1,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(api.notes.get(one().id)).toMatchObject({
       body: one().body,
       version: 1,
@@ -510,7 +516,13 @@ describe("runKeepImport", () => {
     const client = clientFor(api);
     await runKeepImport({ source: e2eDir, client, log: () => {} });
     const second = await runKeepImport({ source: e2eDir, client, log: () => {} });
-    expect(second).toEqual({ importedNotes: 0, importedFiles: 1, skipped: 1, failed: [] });
+    expect(second).toEqual({
+      importedNotes: 0,
+      importedFiles: 1,
+      skipped: 1,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(api.notes.size).toBe(1);
   });
 
@@ -534,7 +546,13 @@ describe("runKeepImport", () => {
       log: (message) => lines.push(message),
     });
     expect(api.calls).toEqual([]);
-    expect(result).toEqual({ importedNotes: 0, importedFiles: 0, skipped: 0, failed: [] });
+    expect(result).toEqual({
+      importedNotes: 0,
+      importedFiles: 0,
+      skipped: 0,
+      skippedLocked: 0,
+      failed: [],
+    });
     expect(lines.at(-1)).toBe("Dry run: would import 1 notes, 1 files.");
   });
 
@@ -562,6 +580,7 @@ describe("runKeepImport", () => {
       importedNotes: 0,
       importedFiles: 1,
       skipped: 0,
+      skippedLocked: 0,
       failed: [`One (${one().id}): PUT note ${one().id} failed: 500 {"error":"boom"}`],
     });
     expect(lines.at(-1)).toBe(result.failed[0]);

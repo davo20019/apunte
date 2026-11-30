@@ -1,3 +1,4 @@
+import type { LockWrap, LockWrapKind } from "../../shared/lock.js";
 import { plainText } from "../../shared/plain.js";
 import { deriveTitle, makeSnippet } from "../title.js";
 import type {
@@ -12,7 +13,7 @@ import type {
   User,
 } from "../types.js";
 import { toFtsQuery } from "./fts.js";
-import type { NoteStore } from "./note-store.js";
+import type { AddPasskeyWrapResult, NoteStore, ReplaceWrapResult } from "./note-store.js";
 
 export interface UserRow {
   id: string;
@@ -95,6 +96,7 @@ interface NoteRow {
   user_id: string;
   title: string;
   body: string;
+  locked: string | null;
   path: string | null;
   source: string | null;
   source_ref: string | null;
@@ -115,6 +117,7 @@ function rowToNote(row: NoteRow): Note {
     userId: row.user_id,
     title: row.title,
     body: row.body,
+    locked: row.locked ?? null,
     path: row.path,
     source: row.source,
     sourceRef: row.source_ref,
@@ -127,8 +130,13 @@ function rowToNote(row: NoteRow): Note {
 }
 
 function rowToSummary(row: NoteRow, snippet?: string | null): NoteSummary {
-  const cleanSnippet =
-    snippet && snippet.trim().length > 0 ? plainText(snippet).slice(0, 120) : makeSnippet(row.body);
+  const locked = row.locked !== null && row.locked !== undefined;
+  // A locked note's stored body is its title; never echo it (or an FTS snippet) as a preview.
+  const cleanSnippet = locked
+    ? ""
+    : snippet && snippet.trim().length > 0
+      ? plainText(snippet).slice(0, 120)
+      : makeSnippet(row.body);
   return {
     id: row.id,
     title: row.title,
@@ -136,7 +144,66 @@ function rowToSummary(row: NoteRow, snippet?: string | null): NoteSummary {
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
     snippet: cleanSnippet,
+    locked,
   };
+}
+
+interface LockWrapRow {
+  id: string;
+  user_id: string;
+  kid: string;
+  kind: LockWrapKind;
+  credential_id: string | null;
+  salt: string;
+  params: string | null;
+  wrapped: string;
+  created_at: number;
+}
+
+function rowToLockWrap(row: LockWrapRow): LockWrap {
+  let params: Record<string, unknown> | null = null;
+  if (row.params !== null) {
+    try {
+      const parsed: unknown = JSON.parse(row.params);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        params = parsed as Record<string, unknown>;
+      }
+    } catch {
+      params = null;
+    }
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    kid: row.kid,
+    kind: row.kind,
+    credentialId: row.credential_id,
+    salt: row.salt,
+    params,
+    wrapped: row.wrapped,
+    createdAt: row.created_at,
+  };
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return err instanceof Error && /UNIQUE constraint failed/i.test(err.message);
+}
+
+const INSERT_WRAP_COLUMNS =
+  "INSERT INTO lock_wraps (id, user_id, kid, kind, credential_id, salt, params, wrapped, created_at)";
+
+function wrapValues(userId: string, w: LockWrap): unknown[] {
+  return [
+    w.id,
+    userId,
+    w.kid,
+    w.kind,
+    w.credentialId,
+    w.salt,
+    w.params === null ? null : JSON.stringify(w.params),
+    w.wrapped,
+    w.createdAt,
+  ];
 }
 
 function encodeBase64Url(str: string): string {
@@ -193,6 +260,7 @@ function absentNote(userId: string, input: SaveNoteInput): Note {
     userId,
     title: "Untitled",
     body: "",
+    locked: null,
     path: null,
     source: null,
     sourceRef: null,
@@ -359,24 +427,45 @@ export class D1NoteStore implements NoteStore {
   }
 
   async saveNote(userId: string, input: SaveNoteInput): Promise<SaveResult> {
-    const title = deriveTitle(input.body);
+    // A locked save stores only its title as the body, so the search index sees the title alone.
+    const locked = input.locked ?? null;
+    const lockedSave = locked !== null;
+    const title = lockedSave ? (input.title ?? deriveTitle(input.body)) : deriveTitle(input.body);
+    const body = lockedSave ? title : input.body;
+    // A plain body may only replace a locked one with an explicit unlock (session only).
+    const mayReplaceLocked = lockedSave || input.unlock === true ? 1 : 0;
     const createdAt = input.createdAt ?? input.now;
     const updatedAt = input.updatedAt ?? input.now;
 
+    // Whether this save would overwrite a locked note it may not touch.
+    const refusesLocked = (existing: Note | null) =>
+      existing !== null && existing.locked !== null && mayReplaceLocked === 0;
+
+    // Plaintext was there before this lock: merge FTS segments so its tokens do not linger.
+    const finishLocked = async (prior: Note | null, saved: Note): Promise<SaveResult> => {
+      if (lockedSave && prior !== null && prior.locked === null) await this.mergeNotesFts();
+      return { ok: true, note: saved };
+    };
+
     if (input.force) {
       const existing = await this.getNoteAny(userId, input.id);
+      // Force never overwrites (or undeletes) a locked note.
+      if (existing && existing.locked !== null) return { ok: false, reason: "locked" };
+      let saved: NoteRow | null;
       if (!existing) {
         // The id may belong to someone else: never overwrite, never throw.
-        await this.db
+        saved = await this.db
           .prepare(
-            `INSERT OR IGNORE INTO notes (id, user_id, title, body, path, source, source_ref, version, updated_by, created_at, updated_at, deleted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULL)`,
+            `INSERT OR IGNORE INTO notes (id, user_id, title, body, locked, path, source, source_ref, version, updated_by, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULL)
+             RETURNING *`,
           )
           .bind(
             input.id,
             userId,
             title,
-            input.body,
+            body,
+            locked,
             input.path ?? null,
             input.source ?? null,
             input.sourceRef ?? null,
@@ -384,13 +473,14 @@ export class D1NoteStore implements NoteStore {
             createdAt,
             updatedAt,
           )
-          .run();
+          .first<NoteRow>();
       } else {
-        await this.db
+        saved = await this.db
           .prepare(
             `UPDATE notes
              SET title = ?,
                  body = ?,
+                 locked = ?,
                  path = ?,
                  source = ?,
                  source_ref = ?,
@@ -399,11 +489,13 @@ export class D1NoteStore implements NoteStore {
                  created_at = ?,
                  updated_at = ?,
                  deleted_at = NULL
-             WHERE id = ? AND user_id = ?`,
+             WHERE id = ? AND user_id = ? AND locked IS NULL
+             RETURNING *`,
           )
           .bind(
             title,
-            input.body,
+            body,
+            locked,
             input.path !== undefined ? input.path : existing.path,
             input.source !== undefined ? input.source : existing.source,
             input.sourceRef !== undefined ? input.sourceRef : existing.sourceRef,
@@ -413,25 +505,28 @@ export class D1NoteStore implements NoteStore {
             input.id,
             userId,
           )
-          .run();
+          .first<NoteRow>();
       }
-      const saved = await this.getNoteAny(userId, input.id);
-      if (!saved) return { ok: false, conflict: absentNote(userId, input) };
-      return { ok: true, note: saved };
+      if (saved) return finishLocked(existing, rowToNote(saved));
+      // Lost a race: someone else's id, or the note was locked in between.
+      const now = await this.getNoteAny(userId, input.id);
+      if (now && now.locked !== null) return { ok: false, reason: "locked" };
+      return { ok: false, reason: "conflict", conflict: now ?? absentNote(userId, input) };
     }
 
     if (input.baseVersion === 0) {
       const inserted = await this.db
         .prepare(
-          `INSERT OR IGNORE INTO notes (id, user_id, title, body, path, source, source_ref, version, updated_by, created_at, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULL)
+          `INSERT OR IGNORE INTO notes (id, user_id, title, body, locked, path, source, source_ref, version, updated_by, created_at, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULL)
            RETURNING *`,
         )
         .bind(
           input.id,
           userId,
           title,
-          input.body,
+          body,
+          locked,
           input.path ?? null,
           input.source ?? null,
           input.sourceRef ?? null,
@@ -447,7 +542,10 @@ export class D1NoteStore implements NoteStore {
 
       // An id taken by another user answers like a note that is not there.
       const conflict = await this.getNoteAny(userId, input.id);
-      return { ok: false, conflict: conflict ?? absentNote(userId, input) };
+      if (conflict && conflict.deletedAt === null && refusesLocked(conflict)) {
+        return { ok: false, reason: "locked" };
+      }
+      return { ok: false, reason: "conflict", conflict: conflict ?? absentNote(userId, input) };
     }
 
     const hasPath = input.path !== undefined ? 1 : 0;
@@ -455,11 +553,15 @@ export class D1NoteStore implements NoteStore {
     const hasSourceRef = input.sourceRef !== undefined ? 1 : 0;
     const hasCreatedAt = input.createdAt !== undefined ? 1 : 0;
 
+    // Locking is rare; read the prior state so a plain-to-locked save can merge the index.
+    const prior = lockedSave ? await this.getNoteAny(userId, input.id) : null;
+
     const updated = await this.db
       .prepare(
         `UPDATE notes
          SET title = ?,
              body = ?,
+             locked = ?,
              path = CASE WHEN ? = 1 THEN ? ELSE path END,
              source = CASE WHEN ? = 1 THEN ? ELSE source END,
              source_ref = CASE WHEN ? = 1 THEN ? ELSE source_ref END,
@@ -468,11 +570,13 @@ export class D1NoteStore implements NoteStore {
              updated_by = ?,
              updated_at = ?
          WHERE id = ? AND user_id = ? AND version = ? AND deleted_at IS NULL
+           AND (locked IS NULL OR ? = 1)
          RETURNING *`,
       )
       .bind(
         title,
-        input.body,
+        body,
+        locked,
         hasPath,
         input.path ?? null,
         hasSource,
@@ -486,15 +590,19 @@ export class D1NoteStore implements NoteStore {
         input.id,
         userId,
         input.baseVersion,
+        mayReplaceLocked,
       )
       .first<NoteRow>();
 
     if (updated) {
-      return { ok: true, note: rowToNote(updated) };
+      return finishLocked(prior, rowToNote(updated));
     }
 
     const conflict = await this.getNoteAny(userId, input.id);
-    return { ok: false, conflict: conflict ?? absentNote(userId, input) };
+    if (conflict && conflict.deletedAt === null && refusesLocked(conflict)) {
+      return { ok: false, reason: "locked" };
+    }
+    return { ok: false, reason: "conflict", conflict: conflict ?? absentNote(userId, input) };
   }
 
   async deleteNote(userId: string, id: string, now: number): Promise<boolean> {
@@ -697,11 +805,178 @@ export class D1NoteStore implements NoteStore {
   }
 
   async deletePasskey(userId: string, id: string): Promise<boolean> {
+    // One batch: the passkey and the lock wrap it unlocks go together.
+    const [deleted] = await this.db.batch<{ id: string }>([
+      this.db
+        .prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ? RETURNING id")
+        .bind(id, userId),
+      this.db
+        .prepare("DELETE FROM lock_wraps WHERE user_id = ? AND credential_id = ?")
+        .bind(userId, id),
+    ]);
+    return (deleted?.results.length ?? 0) > 0;
+  }
+
+  async listLockWraps(userId: string): Promise<LockWrap[]> {
+    const { results } = await this.db
+      .prepare("SELECT * FROM lock_wraps WHERE user_id = ? ORDER BY created_at ASC, id ASC")
+      .bind(userId)
+      .all<LockWrapRow>();
+    return results.map(rowToLockWrap);
+  }
+
+  async countLockedNotes(userId: string): Promise<number> {
     const row = await this.db
-      .prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ? RETURNING id")
+      .prepare("SELECT COUNT(*) AS n FROM notes WHERE user_id = ? AND locked IS NOT NULL")
+      .bind(userId)
+      .first<{ n: number }>();
+    return row ? row.n : 0;
+  }
+
+  async setupLock(userId: string, wraps: LockWrap[]): Promise<boolean> {
+    if (wraps.length === 0) return false;
+    // One batch (one transaction). Each insert is guarded by "no wrap under another kid":
+    // later inserts in this batch see the earlier ones (same kid) and still pass, while a
+    // concurrent setup under a different kid finds this one's rows and inserts nothing.
+    // A retry under the same kid trips the unique password/recovery index instead.
+    try {
+      const results = await this.db.batch(
+        wraps.map((w) =>
+          this.db
+            .prepare(
+              `${INSERT_WRAP_COLUMNS}
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+               WHERE NOT EXISTS (SELECT 1 FROM lock_wraps WHERE user_id = ? AND kid != ?)`,
+            )
+            .bind(...wrapValues(userId, w), userId, w.kid),
+        ),
+      );
+      return results.every((r) => r.meta.changes === 1);
+    } catch (err) {
+      if (isUniqueViolation(err)) return false;
+      throw err;
+    }
+  }
+
+  async addPasskeyWrap(userId: string, wrap: LockWrap): Promise<AddPasskeyWrapResult> {
+    const reason = async (): Promise<AddPasskeyWrapResult> => {
+      const wraps = await this.listLockWraps(userId);
+      if (wraps.length === 0) return { ok: false, reason: "not_setup" };
+      if (wraps[0]?.kid !== wrap.kid) return { ok: false, reason: "kid_mismatch" };
+      if (wraps.some((w) => w.credentialId === wrap.credentialId)) {
+        return { ok: false, reason: "exists" };
+      }
+      return { ok: false, reason: "invalid_credential" };
+    };
+    if (wrap.kind !== "passkey" || !wrap.credentialId) {
+      return { ok: false, reason: "invalid_credential" };
+    }
+    try {
+      // Guarded in one statement: the lock is set up under this kid and the passkey is theirs.
+      const res = await this.db
+        .prepare(
+          `${INSERT_WRAP_COLUMNS}
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE EXISTS (SELECT 1 FROM lock_wraps WHERE user_id = ? AND kid = ?)
+             AND NOT EXISTS (SELECT 1 FROM lock_wraps WHERE user_id = ? AND kid != ?)
+             AND EXISTS (SELECT 1 FROM passkeys WHERE id = ? AND user_id = ?)`,
+        )
+        .bind(
+          ...wrapValues(userId, wrap),
+          userId,
+          wrap.kid,
+          userId,
+          wrap.kid,
+          wrap.credentialId,
+          userId,
+        )
+        .run();
+      if (res.meta.changes === 1) return { ok: true };
+      return reason();
+    } catch (err) {
+      if (isUniqueViolation(err)) return { ok: false, reason: "exists" };
+      throw err;
+    }
+  }
+
+  async replaceWrap(userId: string, wrap: LockWrap): Promise<ReplaceWrapResult> {
+    if (wrap.kind !== "password" && wrap.kind !== "recovery") {
+      return { ok: false, reason: "not_setup" };
+    }
+    // Only the other singleton wrap can vouch for the kid after the delete below, and every
+    // set-up lock has both, so the guard holds through the batch.
+    const sameKid = "EXISTS (SELECT 1 FROM lock_wraps WHERE user_id = ? AND kid = ?)";
+    const [, inserted] = await this.db.batch([
+      this.db
+        .prepare(`DELETE FROM lock_wraps WHERE user_id = ? AND kind = ? AND ${sameKid}`)
+        .bind(userId, wrap.kind, userId, wrap.kid),
+      this.db
+        .prepare(
+          `${INSERT_WRAP_COLUMNS}
+           SELECT ?, ?, ?, ?, NULL, ?, ?, ?, ?
+           WHERE ${sameKid}
+             AND NOT EXISTS (SELECT 1 FROM lock_wraps WHERE user_id = ? AND kind = ?)`,
+        )
+        .bind(
+          wrap.id,
+          userId,
+          wrap.kid,
+          wrap.kind,
+          wrap.salt,
+          wrap.params === null ? null : JSON.stringify(wrap.params),
+          wrap.wrapped,
+          wrap.createdAt,
+          userId,
+          wrap.kid,
+          userId,
+          wrap.kind,
+        ),
+    ]);
+    if (inserted?.meta.changes === 1) return { ok: true };
+    const wraps = await this.listLockWraps(userId);
+    return { ok: false, reason: wraps.length === 0 ? "not_setup" : "kid_mismatch" };
+  }
+
+  async deletePasskeyWrap(
+    userId: string,
+    id: string,
+  ): Promise<"deleted" | "not_found" | "forbidden"> {
+    const row = await this.db
+      .prepare("SELECT kind FROM lock_wraps WHERE id = ? AND user_id = ?")
       .bind(id, userId)
-      .first<{ id: string }>();
-    return row !== null;
+      .first<{ kind: LockWrapKind }>();
+    if (!row) return "not_found";
+    if (row.kind !== "passkey") return "forbidden";
+    const res = await this.db
+      .prepare("DELETE FROM lock_wraps WHERE id = ? AND user_id = ? AND kind = 'passkey'")
+      .bind(id, userId)
+      .run();
+    return res.meta.changes > 0 ? "deleted" : "not_found";
+  }
+
+  async eraseLockedNotes(userId: string, limit: number): Promise<number> {
+    // Live and Recently deleted alike. Counted from RETURNING (the FTS trigger adds changes).
+    const { results } = await this.db
+      .prepare(
+        `DELETE FROM notes WHERE rowid IN (
+           SELECT rowid FROM notes WHERE user_id = ? AND locked IS NOT NULL LIMIT ?
+         ) RETURNING id`,
+      )
+      .bind(userId, Math.max(1, limit))
+      .all<{ id: string }>();
+    return results.length;
+  }
+
+  async deleteAllLockWraps(userId: string): Promise<void> {
+    await this.db.prepare("DELETE FROM lock_wraps WHERE user_id = ?").bind(userId).run();
+  }
+
+  async mergeNotesFts(): Promise<void> {
+    try {
+      await this.db.prepare("INSERT INTO notes_fts(notes_fts) VALUES('merge', 64)").run();
+    } catch {
+      // Best effort: the old tokens go at the next merge anyway.
+    }
   }
 
   async putChallenge(id: string, challenge: string, expiresAt: number): Promise<void> {

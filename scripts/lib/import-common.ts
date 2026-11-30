@@ -28,6 +28,8 @@ export interface ImportResult {
   importedNotes: number;
   importedFiles: number;
   skipped: number;
+  /** Notes already there and locked: never overwritten, even with --force. */
+  skippedLocked: number;
   failed: string[];
 }
 
@@ -90,7 +92,13 @@ export async function executeImportPlan(
   },
 ): Promise<ImportResult> {
   const log = opts.log ?? ((msg: string) => console.log(msg));
-  const result: ImportResult = { importedNotes: 0, importedFiles: 0, skipped: 0, failed: [] };
+  const result: ImportResult = {
+    importedNotes: 0,
+    importedFiles: 0,
+    skipped: 0,
+    skippedLocked: 0,
+    failed: [],
+  };
 
   for (const entry of plan.skipped) log(`Not imported: ${entry.path} (${entry.reason})`);
 
@@ -112,7 +120,7 @@ export async function executeImportPlan(
 
   await inBatches(plan.notes, async (note) => {
     try {
-      const outcome = await opts.client.putNote(
+      const outcome = await opts.client.putNoteOutcome(
         note.id,
         {
           body: note.body,
@@ -126,7 +134,10 @@ export async function executeImportPlan(
         opts.force,
       );
       if (outcome === "exists") result.skipped++;
-      else result.importedNotes++;
+      else if (outcome === "locked") {
+        result.skippedLocked++;
+        log(`Skipped locked note ${noteLabel(note)}`);
+      } else result.importedNotes++;
     } catch (error) {
       result.failed.push(`${noteLabel(note)}: ${errorText(error)}`);
     }
@@ -134,7 +145,9 @@ export async function executeImportPlan(
 
   log(
     `Imported ${result.importedNotes} notes, ${result.importedFiles} files. ` +
-      `Skipped ${result.skipped} (already there). Failed ${result.failed.length}.`,
+      `Skipped ${result.skipped} (already there)` +
+      (result.skippedLocked > 0 ? `, ${result.skippedLocked} locked` : "") +
+      `. Failed ${result.failed.length}.`,
   );
   for (const failure of result.failed) log(failure);
   return result;

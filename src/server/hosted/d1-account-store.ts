@@ -205,6 +205,7 @@ export class D1AccountStore implements AccountStore {
       this.db.prepare("DELETE FROM notes WHERE user_id = ?").bind(userId),
       this.db.prepare("DELETE FROM tokens WHERE user_id = ?").bind(userId),
       this.db.prepare("DELETE FROM passkeys WHERE user_id = ?").bind(userId),
+      this.db.prepare("DELETE FROM lock_wraps WHERE user_id = ?").bind(userId),
       this.db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
       this.db.prepare("DELETE FROM links WHERE user_id = ?").bind(userId),
       this.db.prepare("DELETE FROM users WHERE id = ?").bind(userId),

@@ -17,6 +17,7 @@ import {
   YEAR,
 } from "./hosted-flow.js";
 import { OWNER_EMAIL } from "./hosted-helpers.js";
+import { envelope, newKid, storeWraps } from "./lock-fixtures.js";
 
 const MINUTE = 60 * 1000;
 const GRACE = 14 * DAY;
@@ -50,6 +51,21 @@ async function settled(n: string, paidUntil = start + 10 * DAY) {
     now: w.deps.now(),
   });
   expect(saved.ok).toBe(true);
+  // Locked notes too: the lock wraps and the encrypted note go with the account.
+  const kid = newKid();
+  expect(
+    await w.deps.notes.setupLock(made.user.id, storeWraps(made.user.id, kid, w.deps.now())),
+  ).toBe(true);
+  const locked = await w.deps.notes.saveNote(made.user.id, {
+    id: crypto.randomUUID(),
+    body: `Locked of ${n}`,
+    title: `Locked of ${n}`,
+    locked: envelope(kid),
+    baseVersion: 0,
+    actor: "owner",
+    now: w.deps.now(),
+  });
+  expect(locked.ok).toBe(true);
   const bytes = new TextEncoder().encode(`file of ${n}`);
   const stored = await w.deps.files.put(made.user.id, "a.txt", bytes.buffer, "text/plain");
   await w.deps.notes.addBytes(made.user.id, stored.size);
@@ -79,6 +95,8 @@ async function gone(deps: Deps, userId: string) {
     passkeys: await count("passkeys"),
     sessions: await count("sessions"),
     links: await count("links"),
+    lockWraps: await count("lock_wraps"),
+    lockedNotes: await deps.notes.countLockedNotes(userId),
     file: await deps.files.get(userId, "a.txt"),
     files: (await deps.files.list(userId, null, 10)).keys,
   };
@@ -90,6 +108,8 @@ const ALL_GONE = {
   passkeys: 0,
   sessions: 0,
   links: 0,
+  lockWraps: 0,
+  lockedNotes: 0,
   file: null,
   files: [],
 };
@@ -214,7 +234,14 @@ describe("lapse, warning and deletion", () => {
     // The neighbour is whole.
     expect(await w.accounts.isDeletedCustomer("cus_bea")).toBe(false);
     const other = await gone(w.deps, bea.user.id);
-    expect(other).toMatchObject({ notes: 1, tokens: 1, passkeys: 1, files: ["a.txt"] });
+    expect(other).toMatchObject({
+      notes: 2,
+      lockedNotes: 1,
+      lockWraps: 2,
+      tokens: 1,
+      passkeys: 1,
+      files: ["a.txt"],
+    });
     expect(other.user).toMatchObject({ status: "active", bytesUsed: 11 });
 
     // A late payment event cannot bring the account back.
@@ -528,7 +555,14 @@ describe("delete-account", () => {
     expect(viaToken.status).toBe(401);
 
     const other = await gone(w.deps, bea.user.id);
-    expect(other).toMatchObject({ notes: 1, tokens: 1, passkeys: 1, files: ["a.txt"] });
+    expect(other).toMatchObject({
+      notes: 2,
+      lockedNotes: 1,
+      lockWraps: 2,
+      tokens: 1,
+      passkeys: 1,
+      files: ["a.txt"],
+    });
     expect(other.user).toMatchObject({ status: "active", billingSubId: "sub_bea" });
     expect((await w.get(`/api/notes/${bea.noteId}`, bea.cookie)).status).toBe(200);
   });
