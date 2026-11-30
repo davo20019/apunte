@@ -161,7 +161,9 @@ export function signupRoutes(deps: Deps): Hono<{ Variables: { principal: Princip
     if (
       !link ||
       (link.kind !== "finish" && link.kind !== "recover") ||
-      link.usedAt !== null ||
+      // A setup link works until a passkey exists (people often open it first in an email
+      // app's built-in browser, which can't make passkeys). Recovery links work once.
+      (link.usedAt !== null && link.kind !== "finish") ||
       link.expiresAt <= now ||
       link.userId === null
     ) {
@@ -172,7 +174,9 @@ export function signupRoutes(deps: Deps): Hono<{ Variables: { principal: Princip
     if (link.kind === "finish" && (await deps.notes.listPasskeys(user.id)).length > 0) {
       return c.json({ error: "already_claimed" }, 409);
     }
-    if (!(await accounts.useLink(hash, now))) return c.json({ error: "invalid_link" }, 400);
+    if (link.kind === "recover" && !(await accounts.useLink(hash, now))) {
+      return c.json({ error: "invalid_link" }, 400);
+    }
     if (link.kind === "recover") await deps.notes.deleteSessions(user.id);
     await claimFor(deps, c, user.id, link.kind === "recover" ? "recover" : "claim");
     return c.json({ email: user.email, kind: link.kind });

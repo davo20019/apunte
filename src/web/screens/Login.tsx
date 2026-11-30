@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, api, errorText } from "../api.js";
 import { IconKey, IconMark } from "../icons.js";
-import { maybeOfferPasskey } from "../passkey.js";
+import { maybeOfferPasskey, passkeyFailureText } from "../passkey.js";
 import { navigate } from "../router.js";
 
 interface LoginProps {
@@ -97,11 +97,7 @@ export function Login({ mode, initialCode, hasOwner, hosted, priceLabel, onSigne
       } else if (err instanceof ApiError && err.status === 403) {
         setError("Invalid setup code.");
       } else {
-        setError(
-          err instanceof Error && err.name === "NotAllowedError"
-            ? "The passkey wasn't created. Try again."
-            : "Could not create the passkey. Try again.",
-        );
+        setError(passkeyFailureText(err));
       }
     } finally {
       setBusy(false);

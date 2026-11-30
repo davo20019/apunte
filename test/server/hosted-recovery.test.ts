@@ -228,7 +228,7 @@ describe("recover", () => {
 });
 
 describe("sendFinish", () => {
-  it("mails a 7-day link that claims once", async () => {
+  it("mails a 7-day link that works until a passkey exists", async () => {
     const { user } = await w.paidUser("fin");
     await sendFinish(w.deps, user);
     expect(w.mailer.sent).toHaveLength(1);
@@ -247,8 +247,10 @@ describe("sendFinish", () => {
     const claim = await w.post("/api/hosted/claim", { token });
     expect(claim.status).toBe(200);
     expect(await claim.json()).toEqual({ email: "fin@test.dev", kind: "finish" });
-    expect((await w.post("/api/hosted/claim", { token })).status).toBe(400);
+    // Opening it again (say, in another browser) works until a passkey exists.
+    expect((await w.post("/api/hosted/claim", { token })).status).toBe(200);
     expect((await w.register(cookieFrom(claim, "apunte_claim"))).status).toBe(200);
+    expect((await w.post("/api/hosted/claim", { token })).status).toBe(409);
   });
 
   it("throws when the mail does not go out", async () => {

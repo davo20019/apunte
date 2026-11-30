@@ -50,3 +50,23 @@ export function dismissPasskeyOffer(): void {
     // Storage blocked: the offer just comes back next time.
   }
 }
+
+/**
+ * Why a passkey could not be made, in words a person can act on. Email apps (Gmail, Outlook)
+ * open links in a built-in browser that often can't create passkeys; the fix is to open the
+ * link in the phone's real browser.
+ */
+export function passkeyFailureText(err: unknown): string {
+  const name = err instanceof Error ? err.name : "";
+  const noWebAuthn = typeof window !== "undefined" && !("PublicKeyCredential" in window);
+  const embedded =
+    typeof navigator !== "undefined" &&
+    /; wv\)|FBAN|FBAV|Instagram|GSA\//.test(navigator.userAgent);
+  if (noWebAuthn || embedded || name === "NotSupportedError" || name === "SecurityError") {
+    return "This browser can't create passkeys. Open the link in Chrome or Safari (in Gmail: ⋮ → Open in Chrome), then try again.";
+  }
+  if (name === "NotAllowedError") {
+    return "The passkey wasn't created. Try again. If no prompt appeared, open the link in Chrome or Safari instead of your email app.";
+  }
+  return "Could not create the passkey. If you opened this from an email app, open the link in Chrome or Safari and try again.";
+}

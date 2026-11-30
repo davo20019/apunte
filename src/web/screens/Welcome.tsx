@@ -2,6 +2,7 @@ import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/bro
 import { useEffect, useState } from "preact/hooks";
 import { api, errorCode, errorText } from "../api.js";
 import { IconKey } from "../icons.js";
+import { passkeyFailureText } from "../passkey.js";
 import { navigate } from "../router.js";
 import { AuthCard, NavLink } from "./Login.js";
 
@@ -54,7 +55,7 @@ export function Welcome({ kind, value, onDone }: WelcomeProps) {
       await api.registerVerify({ challengeId, name, response });
       onDone();
     } catch (err) {
-      setError(errorText(err, "Could not create the passkey. Try again."));
+      setError(errorText(err, "") || passkeyFailureText(err));
       setBusy(false);
     }
   }

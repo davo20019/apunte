@@ -294,7 +294,7 @@ describe("sign-up", () => {
 });
 
 describe("claim", () => {
-  it("a finish link works once, then is invalid", async () => {
+  it("a finish link works until the account has a passkey", async () => {
     const { user } = await w.paidUser("fin");
     const token = await link("finish", user.id);
     const res = await w.post("/api/hosted/claim", { token });
@@ -303,24 +303,30 @@ describe("claim", () => {
     const claim = cookieFrom(res, "apunte_claim");
     expect(setCookieLine(res, "apunte_claim")).toMatch(/Max-Age=1800/i);
 
+    // First opened in an email app's browser that can't make passkeys, then in Chrome.
     const again = await w.post("/api/hosted/claim", { token });
-    expect(again.status).toBe(400);
-    expect(await again.json()).toEqual({ error: "invalid_link" });
-    expect(cookieFrom(again, "apunte_claim")).toBe("");
+    expect(again.status).toBe(200);
 
     const registered = await w.register(claim);
     expect(registered.status).toBe(200);
     expect(cookieFrom(registered, "apunte_session")).not.toBe("");
+
+    const after = await w.post("/api/hosted/claim", { token });
+    expect(after.status).toBe(409);
+    expect(await after.json()).toEqual({ error: "already_claimed" });
   });
 
-  it("two claims racing on one finish link: one wins", async () => {
+  it("two browsers claiming one finish link: only one makes the first passkey", async () => {
     const { user } = await w.paidUser("fin");
     const token = await link("finish", user.id);
-    const results = await Promise.all([
+    const claims = await Promise.all([
       w.post("/api/hosted/claim", { token }),
       w.post("/api/hosted/claim", { token }),
     ]);
-    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(claims.map((r) => r.status)).toEqual([200, 200]);
+    const regs = await Promise.all(claims.map((r) => w.register(cookieFrom(r, "apunte_claim"))));
+    expect(regs.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await w.deps.notes.listPasskeys(user.id)).toHaveLength(1);
   });
 
   it("an expired, unknown, malformed or wrong-kind link is invalid", async () => {
