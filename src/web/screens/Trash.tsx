@@ -5,6 +5,7 @@ import { dropCachedNote, setCachedNote } from "../cache.js";
 import { IconBack, IconLock, IconMark } from "../icons.js";
 import { decryptNoteForSession, lockUnlocked, lockVersion } from "../lock-session.js";
 import { renderSafeMarkdown } from "../markdown.js";
+import { previewMarkdown } from "../note-parts.js";
 import { navigate } from "../router.js";
 import { daysLeft } from "../trash.js";
 import { BackButton } from "./HomeHeader.js";
@@ -294,7 +295,7 @@ function DeletedNote({
         return;
       }
       void decryptNoteForSession(note.locked, note.id)
-        .then((plain) => renderSafeMarkdown(plain, { tasks: false }))
+        .then((plain) => renderSafeMarkdown(previewMarkdown(plain), { tasks: false }))
         .then((rendered) => {
           if (!cancelled) {
             setDecryptError(null);
@@ -311,7 +312,7 @@ function DeletedNote({
         cancelled = true;
       };
     }
-    void renderSafeMarkdown(note.body, { tasks: false }).then((rendered) => {
+    void renderSafeMarkdown(previewMarkdown(note.body), { tasks: false }).then((rendered) => {
       if (!cancelled) setHtml(rendered);
     });
     return () => {

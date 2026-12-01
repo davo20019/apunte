@@ -9,6 +9,7 @@ import { dismissInstallTip, install, installWay, showInstallTip } from "../insta
 import { listLayout } from "../layout.js";
 import { addPasskey, dismissPasskeyOffer, passkeyOffer } from "../passkey.js";
 import { listHref, navigate } from "../router.js";
+import { TEXT_SIZE_SCALES, textSize } from "../text-size.js";
 import { BackButton, HeaderActions, NewNoteFab, Segments } from "./HomeHeader.js";
 
 function parentLabel(folder: string): string {
@@ -197,10 +198,15 @@ function AgentMark() {
 const CARD_MIN = 220;
 const CARD_GAP = 10;
 
-/** Two columns on a phone, then as many ~220px columns as fit. */
-export function gridColumns(width: number): number {
+/**
+ * Two columns on a phone, dropping to one on very narrow screens or enlarged text so
+ * card lines stay readable; wider screens fit as many ~220px columns as room allows.
+ */
+export function gridColumns(width: number, scale = 1): number {
+  if (width > 0 && width < Math.round(350 * scale)) return 1;
   if (width <= 600) return 2;
-  return Math.max(2, Math.floor((width + CARD_GAP) / (CARD_MIN + CARD_GAP)));
+  const min = Math.round(CARD_MIN * Math.min(scale, 1.2));
+  return Math.max(2, Math.floor((width + CARD_GAP) / (min + CARD_GAP)));
 }
 
 function PreviewRow({ line }: { line: PreviewLine }) {
@@ -267,18 +273,19 @@ function NoteGrid({
   sentinelRef,
   onKeyDown,
 }: NoteGridProps) {
+  const scale = TEXT_SIZE_SCALES[textSize.value];
   const [cols, setCols] = useState(2);
 
   useLayoutEffect(() => {
     const el = gridRef.current;
     if (!el) return;
-    const measure = () => setCols(gridColumns(el.clientWidth));
+    const measure = () => setCols(gridColumns(el.clientWidth, scale));
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [gridRef]);
+  }, [gridRef, scale]);
 
   // Fade the bottom of a preview that was cut short, by lines left out or by wrapping.
   useLayoutEffect(() => {

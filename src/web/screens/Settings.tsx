@@ -16,6 +16,7 @@ import {
 } from "../lock-session.js";
 import { addPasskey } from "../passkey.js";
 import { navigate } from "../router.js";
+import { setTextSize, type TextSize, textSize } from "../text-size.js";
 import { RenewBanner } from "./List.js";
 
 type LockDialogsModule = typeof import("./LockDialogs.js");
@@ -292,6 +293,41 @@ export function Settings({ advanced, account, onSignedOut, onLockReset }: Settin
 
         {!advanced && (
           <>
+            <section class="settings-group" aria-labelledby="sec-display">
+              <h2 id="sec-display" class="settings-group-label">
+                Display
+              </h2>
+              <div class="settings-card">
+                <div class="settings-text-size">
+                  <div class="settings-row-title" id="text-size-label">
+                    Text size
+                  </div>
+                  <fieldset class="segmented segmented-3" aria-labelledby="text-size-label">
+                    {(
+                      [
+                        { id: "default", label: "Default" },
+                        { id: "large", label: "Large" },
+                        { id: "xlarge", label: "Extra large" },
+                      ] as { id: TextSize; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        class="segmented-btn"
+                        aria-pressed={textSize.value === opt.id}
+                        onClick={() => setTextSize(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </fieldset>
+                  <p class="settings-size-sample">
+                    Notes and menus scale together with your device’s text size.
+                  </p>
+                </div>
+              </div>
+            </section>
+
             <section class="settings-group" aria-labelledby="sec-passkeys">
               <h2 id="sec-passkeys" class="settings-group-label">
                 Passkeys

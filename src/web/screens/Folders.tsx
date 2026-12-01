@@ -151,7 +151,7 @@ export function Folders({
                 <li
                   key={node.path}
                   class="folder-item"
-                  style={depth ? { paddingInlineStart: `${depth * 20}px` } : undefined}
+                  style={depth ? ({ "--depth": depth } as Record<string, number>) : undefined}
                 >
                   {node.children.length > 0 ? (
                     <button

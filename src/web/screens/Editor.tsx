@@ -60,6 +60,14 @@ import {
   takeEncryptedDirty,
 } from "../lock-session.js";
 import { noteDates } from "../note-dates.js";
+import {
+  joinNoteParts,
+  mapSourceOffset,
+  type NoteParts,
+  previewMarkdown,
+  sourceOffsetFromField,
+  splitNoteParts,
+} from "../note-parts.js";
 import { listFolder, listHref, navigate } from "../router.js";
 import { createSaver, type SaveStatus } from "../saver.js";
 import { toggleTask } from "../tasks.js";
@@ -101,6 +109,8 @@ export function Editor({
   onPlanEnded,
 }: EditorProps) {
   const [body, setBody] = useState("");
+  const [titleText, setTitleText] = useState("");
+  const [contentText, setContentText] = useState("");
   const [status, setStatus] = useState<SaveStatus>("");
   const [limit, setLimit] = useState<string | null>(null);
   // Notes open formatted; a tap on the text, or Edit, switches to the editor.
@@ -139,6 +149,11 @@ export function Editor({
   lockedTitleRef.current = lockedTitle;
   const bodyRef = useRef(body);
   bodyRef.current = body;
+  const titleTextRef = useRef(titleText);
+  titleTextRef.current = titleText;
+  const contentTextRef = useRef(contentText);
+  contentTextRef.current = contentText;
+  const partsMetaRef = useRef<NoteParts>(splitNoteParts(""));
 
   // The note's folder as last seen from the server, or the one it is moving to.
   const pathRef = useRef<string | null>(null);
@@ -157,11 +172,55 @@ export function Editor({
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const dirtyDialogRef = useRef<HTMLDialogElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const [writing, setWriting] = useState(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
+
+  function syncFieldsFromBody(markdown: string) {
+    const parts = splitNoteParts(markdown);
+    partsMetaRef.current = parts;
+    bodyRef.current = markdown;
+    titleTextRef.current = parts.title;
+    contentTextRef.current = parts.content;
+    setBody(markdown);
+    setTitleText(parts.title);
+    setContentText(parts.content);
+  }
+
+  function applyFields(nextTitle: string, nextContent: string, titleEdited: boolean) {
+    const cleanTitle = nextTitle.replace(/\r?\n/g, " ");
+    const nextBody = joinNoteParts(partsMetaRef.current, cleanTitle, nextContent, titleEdited);
+    const prev = partsMetaRef.current;
+    const prefix = prev.hasTitle && !titleEdited ? prev.prefix : "# ";
+    const separator =
+      cleanTitle.length > 0 && nextContent.length > 0
+        ? prev.hasTitle && prev.separator
+          ? prev.separator
+          : "\n\n"
+        : "";
+    partsMetaRef.current = {
+      title: cleanTitle,
+      content: nextContent,
+      hasTitle: cleanTitle.length > 0,
+      prefix,
+      separator,
+      titleOffset: cleanTitle.length > 0 ? prefix.length : 0,
+      contentOffset:
+        cleanTitle.length > 0 ? prefix.length + cleanTitle.length + separator.length : 0,
+    };
+    bodyRef.current = nextBody;
+    titleTextRef.current = cleanTitle;
+    contentTextRef.current = nextContent;
+    setBody(nextBody);
+    setTitleText(cleanTitle);
+    setContentText(nextContent);
+    saverRef.current?.edit(nextBody);
+    if (noteLockedRef.current) setDirtyLocked(true);
+  }
 
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
@@ -180,13 +239,13 @@ export function Editor({
   }
 
   function clearPlaintextFromUi() {
-    bodyRef.current = "";
-    setBody("");
+    syncFieldsFromBody("");
     setPreviewHtml("");
     setEditing(false);
     setDecrypted(false);
     setDirtyLocked(false);
     setDecryptError(null);
+    if (titleRef.current) titleRef.current.value = "";
     if (textareaRef.current) textareaRef.current.value = "";
     if (previewRef.current) previewRef.current.innerHTML = "";
   }
@@ -281,8 +340,7 @@ export function Editor({
             if (lockUnlocked.value) {
               void decryptNoteForSession(server.locked, server.id)
                 .then((plain) => {
-                  bodyRef.current = plain;
-                  setBody(plain);
+                  syncFieldsFromBody(plain);
                   setDecrypted(true);
                 })
                 .catch(() => {
@@ -302,8 +360,7 @@ export function Editor({
             setDirtyLocked(false);
             buildSaver(noteId, server.version, undefined, false);
           }
-          bodyRef.current = server.body;
-          setBody(server.body);
+          syncFieldsFromBody(server.body);
         }
       },
     });
@@ -373,8 +430,7 @@ export function Editor({
       .then((plain) => {
         if (cancelled || !lockUnlocked.value) return;
         setDecryptError(null);
-        bodyRef.current = plain;
-        setBody(plain);
+        syncFieldsFromBody(plain);
         setDecrypted(true);
         if (stashed) {
           setLockedTitle(stashed.title);
@@ -428,13 +484,13 @@ export function Editor({
     setEditing(!readOnly && (takeStarted(id) || draft?.baseVersion === 0));
     if (draft) {
       latestVersionRef.current = draft.baseVersion;
-      setBody(draft.body);
+      syncFieldsFromBody(draft.body);
       if (draft.path !== undefined) setPath(draft.path);
       const saver = buildSaver(id, draft.baseVersion, draft.path, false);
       saver.edit(draft.body);
       void saver.flush();
     } else {
-      setBody("");
+      syncFieldsFromBody("");
       buildSaver(id, 0, undefined, false);
     }
 
@@ -456,7 +512,7 @@ export function Editor({
             clearPlaintextFromUi();
             ensureLockUi();
           } else {
-            setBody(cached.body);
+            syncFieldsFromBody(cached.body);
             if (!cached.body.trim()) setEditing(true);
             buildSaver(id, cached.version, undefined, false);
           }
@@ -492,7 +548,7 @@ export function Editor({
           setNoteLocked(false);
           setDecrypted(false);
           setPath(remote.path);
-          setBody(remote.body);
+          syncFieldsFromBody(remote.body);
           if (!remote.body.trim()) setEditing(true);
           buildSaver(id, remote.version, undefined, false);
         }
@@ -546,13 +602,19 @@ export function Editor({
   });
 
   function enterEditing(pos: number, y: number) {
+    const surface = surfaceRef.current;
+    const titleEl = titleRef.current;
     const ta = textareaRef.current;
-    if (!ta || readOnly || lockedGate) return;
+    if (!surface || !ta || readOnly || lockedGate) return;
     if (previewRef.current) previewRef.current.hidden = true;
-    ta.hidden = false;
-    ta.focus({ preventScroll: true });
-    ta.setSelectionRange(pos, pos);
-    ta.scrollTop = Math.max(0, caretTop(ta, pos) - y);
+    surface.hidden = false;
+    const mapped = mapSourceOffset(partsMetaRef.current, pos);
+    const target = mapped.field === "title" && titleEl ? titleEl : ta;
+    target.focus({ preventScroll: true });
+    target.setSelectionRange(mapped.offset, mapped.offset);
+    const targetTop =
+      target.getBoundingClientRect().top - surface.getBoundingClientRect().top + surface.scrollTop;
+    surface.scrollTop = Math.max(0, targetTop + caretTop(target, mapped.offset) - y);
     anchorRef.current = null;
     setEditing(true);
   }
@@ -611,19 +673,43 @@ export function Editor({
   }
 
   function finishEditing() {
+    const surface = surfaceRef.current;
+    const titleEl = titleRef.current;
     const ta = textareaRef.current;
     let anchor: { line: number; y: number } | null = null;
-    if (ta) {
-      const caret = caretTop(ta, ta.selectionStart) - ta.scrollTop;
-      if (caret >= 0 && caret < ta.clientHeight) {
-        anchor = { line: lineOf(ta.value, ta.selectionStart), y: caret };
+    if (surface && ta) {
+      const inTitle = document.activeElement === titleEl && titleEl !== null;
+      const active = inTitle ? titleEl : ta;
+      const srcPos = sourceOffsetFromField(
+        partsMetaRef.current,
+        inTitle ? "title" : "body",
+        active.selectionStart,
+      );
+      const caret =
+        active.getBoundingClientRect().top -
+        surface.getBoundingClientRect().top +
+        caretTop(active, active.selectionStart);
+      if (caret >= 0 && caret < surface.clientHeight) {
+        anchor = { line: lineOf(bodyRef.current, srcPos), y: caret };
       } else {
-        const line = topLine(ta);
-        anchor = { line, y: caretTop(ta, lineStart(ta.value, line)) - ta.scrollTop };
+        const bodyTop =
+          ta.getBoundingClientRect().top - surface.getBoundingClientRect().top + surface.scrollTop;
+        const bodyScroll = Math.max(0, surface.scrollTop - bodyTop);
+        const lineInBody = bodyScroll > 0 ? topLine(ta, bodyScroll) : 0;
+        const fullPos = sourceOffsetFromField(
+          partsMetaRef.current,
+          "body",
+          lineStart(ta.value, lineInBody),
+        );
+        anchor = {
+          line: lineOf(bodyRef.current, fullPos),
+          y: bodyTop + caretTop(ta, lineStart(ta.value, lineInBody)) - surface.scrollTop,
+        };
       }
-      ta.blur();
+      active.blur();
     }
-    void renderSafeMarkdown(bodyRef.current, { tasks: !readOnly }).then((html) => {
+    syncFieldsFromBody(bodyRef.current);
+    void renderSafeMarkdown(previewMarkdown(bodyRef.current), { tasks: !readOnly }).then((html) => {
       anchorRef.current = anchor;
       setPreviewHtml(html);
       setEditing(false);
@@ -641,14 +727,21 @@ export function Editor({
   }, [editingNow, lockedGate, previewHtml]);
 
   useEffect(() => {
+    if (!editingNow) return;
+    const titleEl = titleRef.current;
     const ta = textareaRef.current;
-    if (editingNow && ta && document.activeElement !== ta) ta.focus();
+    if (document.activeElement === titleEl || document.activeElement === ta) return;
+    if (!titleTextRef.current && contentTextRef.current) {
+      ta?.focus();
+    } else {
+      (titleEl ?? ta)?.focus();
+    }
   }, [editingNow]);
 
   useEffect(() => {
     if (editingNow || lockedGate) return;
     let cancelled = false;
-    void renderSafeMarkdown(body, { tasks: !readOnly }).then((html) => {
+    void renderSafeMarkdown(previewMarkdown(body), { tasks: !readOnly }).then((html) => {
       if (!cancelled) setPreviewHtml(html);
     });
     return () => {
@@ -666,8 +759,7 @@ export function Editor({
       if (!box || !Number.isInteger(index)) return;
       const next = toggleTask(bodyRef.current, index);
       if (next === null) return;
-      bodyRef.current = next;
-      setBody(next);
+      syncFieldsFromBody(next);
       saverRef.current?.edit(next);
       if (noteLockedRef.current) setDirtyLocked(true);
     };
@@ -864,8 +956,7 @@ export function Editor({
         void setCachedNote(res.conflict);
         pausedPlainRef.current = null;
         if (res.conflict.locked === null) {
-          bodyRef.current = res.conflict.body;
-          setBody(res.conflict.body);
+          syncFieldsFromBody(res.conflict.body);
         }
         // Still a plain saver: over a note locked elsewhere it stops without sending (saver.ts).
         buildSaver(id, res.conflict.version, undefined, false);
@@ -880,8 +971,7 @@ export function Editor({
       // Typed while encrypting: kept, and saved encrypted below.
       const typedSince =
         bodyRef.current !== sourceBody ? withVisibleTitle(bodyRef.current, visibleTitle) : null;
-      bodyRef.current = typedSince ?? nextBody;
-      setBody(bodyRef.current);
+      syncFieldsFromBody(typedSince ?? nextBody);
       noteLockedRef.current = true;
       setNoteLocked(true);
       setLockedTitle(res.note.title);
@@ -1026,12 +1116,17 @@ export function Editor({
   const showBar = writing && editingNow;
 
   // Where the on-screen keyboard covers the page without resizing it (iOS, older Android),
-  // lift the bar by that much so it sits just above the keys.
+  // lift the bar by that much so it sits just above the keys. Ignore pinch-zoom changes.
   useEffect(() => {
     const vv = window.visualViewport;
     if (!showBar || !vv) return;
-    const update = () =>
+    const update = () => {
+      if (vv.scale > 1.01) {
+        setKeyboardInset(0);
+        return;
+      }
       setKeyboardInset(Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)));
+    };
     update();
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
@@ -1043,10 +1138,22 @@ export function Editor({
   }, [showBar]);
 
   useEffect(() => {
-    const ta = textareaRef.current;
-    if (!keyboardInset || !ta || document.activeElement !== ta) return;
-    const below = caretTop(ta, ta.selectionEnd) - ta.scrollTop - (ta.clientHeight - 48);
-    if (below > 0) ta.scrollTop += below;
+    const surface = surfaceRef.current;
+    const active =
+      document.activeElement === titleRef.current
+        ? titleRef.current
+        : document.activeElement === textareaRef.current
+          ? textareaRef.current
+          : null;
+    if (!keyboardInset || !surface || !active) return;
+    const lh = parseFloat(getComputedStyle(active).lineHeight) || 28;
+    const clearance = Math.max(48, Math.ceil(lh * 2));
+    const caretInView =
+      active.getBoundingClientRect().top -
+      surface.getBoundingClientRect().top +
+      caretTop(active, active.selectionEnd);
+    const below = caretInView - (surface.clientHeight - clearance);
+    if (below > 0) surface.scrollTop += below;
   }, [keyboardInset]);
 
   function runFormat(format: Format) {
@@ -1055,11 +1162,115 @@ export function Editor({
     applyToTextarea(ta, format(ta.value, ta.selectionStart, ta.selectionEnd));
   }
 
+  function focusBodyAt(offset: number) {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    const pos = Math.min(offset, ta.value.length);
+    ta.setSelectionRange(pos, pos);
+  }
+
+  function handleTitleInput(e: Event) {
+    const raw = (e.currentTarget as HTMLTextAreaElement).value;
+    const nl = /\r?\n/.exec(raw);
+    if (nl) {
+      const first = raw.slice(0, nl.index);
+      const rest = raw.slice(nl.index + nl[0].length);
+      const nextContent = rest
+        ? contentTextRef.current
+          ? `${rest}\n${contentTextRef.current}`
+          : rest
+        : contentTextRef.current;
+      applyFields(first, nextContent, true);
+      requestAnimationFrame(() => focusBodyAt(rest.length));
+      return;
+    }
+    applyFields(raw, contentTextRef.current, true);
+  }
+
+  function handleTitleKeyDown(e: KeyboardEvent) {
+    const el = e.currentTarget as HTMLTextAreaElement;
+    if (e.key === "Escape" && !e.isComposing) {
+      e.preventDefault();
+      finishEditing();
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (e.isComposing || e.keyCode === 229) return;
+      const before = el.value.slice(0, el.selectionStart);
+      const after = el.value.slice(el.selectionEnd);
+      if (after.length > 0 || el.selectionStart !== el.selectionEnd) {
+        const nextContent = after
+          ? contentTextRef.current
+            ? `${after}\n${contentTextRef.current}`
+            : after
+          : contentTextRef.current;
+        applyFields(before, nextContent, true);
+        requestAnimationFrame(() => focusBodyAt(0));
+      } else {
+        focusBodyAt(0);
+      }
+      return;
+    }
+    if (
+      e.key === "ArrowDown" &&
+      !e.shiftKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.isComposing &&
+      el.selectionStart === el.value.length &&
+      el.selectionEnd === el.value.length
+    ) {
+      e.preventDefault();
+      focusBodyAt(0);
+    }
+  }
+
+  function handleTitlePaste(e: ClipboardEvent) {
+    const pasted = e.clipboardData?.getData("text/plain") ?? "";
+    const nl = /\r?\n/.exec(pasted);
+    if (!nl) return;
+    e.preventDefault();
+    const el = e.currentTarget as HTMLTextAreaElement;
+    const first = pasted.slice(0, nl.index).replace(/^#\s+/, "");
+    const rest = pasted.slice(nl.index + nl[0].length);
+    const nextTitle = el.value.slice(0, el.selectionStart) + first;
+    const tail = el.value.slice(el.selectionEnd);
+    const insertedBody = tail ? `${rest}${tail}` : rest;
+    const nextContent = contentTextRef.current
+      ? `${insertedBody}\n${contentTextRef.current}`
+      : insertedBody;
+    applyFields(nextTitle, nextContent, true);
+    requestAnimationFrame(() => focusBodyAt(insertedBody.length));
+  }
+
   function handleKeyDown(e: KeyboardEvent) {
     const ta = e.currentTarget as HTMLTextAreaElement;
     if (e.key === "Escape" && !e.isComposing) {
       e.preventDefault();
       finishEditing();
+      return;
+    }
+    if (
+      (e.key === "Backspace" || e.key === "ArrowUp") &&
+      !e.shiftKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.isComposing &&
+      e.keyCode !== 229 &&
+      ta.selectionStart === 0 &&
+      ta.selectionEnd === 0
+    ) {
+      const titleEl = titleRef.current;
+      if (titleEl) {
+        e.preventDefault();
+        titleEl.focus({ preventScroll: true });
+        const end = titleEl.value.length;
+        titleEl.setSelectionRange(end, end);
+      }
       return;
     }
     if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1081,8 +1292,22 @@ export function Editor({
 
   function handleFocusOut(e: FocusEvent) {
     const next = e.relatedTarget as Node | null;
-    if (next && (barRef.current?.contains(next) || next === textareaRef.current)) return;
+    if (next && (barRef.current?.contains(next) || surfaceRef.current?.contains(next))) return;
     setWriting(false);
+  }
+
+  function handleSurfaceClick(e: MouseEvent) {
+    const surface = surfaceRef.current;
+    const ta = textareaRef.current;
+    if (!surface || !ta || e.target !== surface) return;
+    const rect = surface.getBoundingClientRect();
+    const margin = Math.max(0, (surface.clientWidth - 680) / 2);
+    if (e.clientX < rect.left + margin || e.clientX > rect.left + surface.clientWidth - margin) {
+      return;
+    }
+    ta.focus({ preventScroll: true });
+    const end = ta.value.length;
+    ta.setSelectionRange(end, end);
   }
 
   const statusText = limit || status;
@@ -1278,25 +1503,49 @@ export function Editor({
               dangerouslySetInnerHTML={{ __html: previewHtml }}
             />
             {/* Always in the page while unlocked, so a tap can focus it at once and open the phone keyboard. */}
-            <textarea
-              ref={textareaRef}
-              class="editor-textarea"
+            {/* biome-ignore lint/a11y/useKeyWithClickEvents: clicking empty canvas focuses the body textarea. */}
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: background canvas tap-to-focus helper. */}
+            <div
+              ref={surfaceRef}
+              class="editor-surface"
               hidden={!editingNow}
-              aria-label="Note content"
-              placeholder={"Title\nStart writing…"}
-              readOnly={readOnly}
-              value={body}
-              onFocus={() => setWriting(true)}
-              onBlur={handleFocusOut}
-              onKeyDown={handleKeyDown}
-              onPaste={handlePaste}
-              onInput={(e) => {
-                const next = e.currentTarget.value;
-                setBody(next);
-                saverRef.current?.edit(next);
-                if (noteLockedRef.current) setDirtyLocked(true);
-              }}
-            />
+              onClick={handleSurfaceClick}
+            >
+              <div class="editor-grow editor-title-wrap" data-replicated-value={titleText || " "}>
+                <textarea
+                  ref={titleRef}
+                  class="editor-title"
+                  rows={1}
+                  aria-label="Note title"
+                  placeholder="Title"
+                  enterkeyhint="next"
+                  readOnly={readOnly}
+                  value={titleText}
+                  onFocus={() => setWriting(true)}
+                  onBlur={handleFocusOut}
+                  onKeyDown={handleTitleKeyDown}
+                  onPaste={handleTitlePaste}
+                  onInput={handleTitleInput}
+                />
+              </div>
+              <div class="editor-grow editor-body-wrap" data-replicated-value={`${contentText}\n`}>
+                <textarea
+                  ref={textareaRef}
+                  class="editor-textarea"
+                  aria-label="Note content"
+                  placeholder="Start writing…"
+                  readOnly={readOnly}
+                  value={contentText}
+                  onFocus={() => setWriting(true)}
+                  onBlur={handleFocusOut}
+                  onKeyDown={handleKeyDown}
+                  onPaste={handlePaste}
+                  onInput={(e) => {
+                    applyFields(titleTextRef.current, e.currentTarget.value, false);
+                  }}
+                />
+              </div>
+            </div>
           </>
         )}
         <div class="save-status" data-state={statusState} aria-live="polite">

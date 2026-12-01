@@ -43,11 +43,25 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   // With a mouse, the shortcut is named; on a touch screen, the button.
   await expect(page.getByText("Press + or Alt+N to write your first note.")).toBeVisible();
 
-  // 2. Tap +, type "# Hello\nworld", see "Saved".
+  // 2. Tap +, type title "Hello", press Enter into the body, type "world", see "Saved".
   await page.getByRole("button", { name: "New note" }).click();
+  const titleField = page.getByLabel("Note title");
   const editor = page.getByLabel("Note content");
+  await expect(titleField).toBeVisible();
   await expect(editor).toBeVisible();
-  await editor.fill("# Hello\nworld");
+  await expect(titleField).toBeFocused();
+  // Title is visually larger and bolder than body text so the two are unmistakable.
+  const [titleSize, bodySize, titleWeight] = await Promise.all([
+    titleField.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+    editor.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+    titleField.evaluate((el) => Number(getComputedStyle(el).fontWeight)),
+  ]);
+  expect(titleSize).toBeGreaterThan(bodySize + 4);
+  expect(titleWeight).toBeGreaterThanOrEqual(700);
+  await titleField.fill("Hello");
+  await page.keyboard.press("Enter");
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("world");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
 
   // 3. Go back, see "Hello" in the list.
@@ -96,7 +110,8 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   const view = page.locator(".editor-preview");
   await expect(view.getByRole("heading", { name: "Hello" })).toBeVisible();
   await expect(editor).toBeHidden();
-  await expect(editor).toHaveValue("# Hello\nworld");
+  await expect(titleField).toHaveValue("Hello");
+  await expect(editor).toHaveValue("world");
   await expect(page.getByRole("toolbar", { name: "Formatting" })).toHaveCount(0);
 
   const word = await view.getByText("world").boundingBox();
@@ -113,13 +128,18 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(editor).toBeHidden();
 
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await view.getByRole("heading", { name: "Hello" }).click();
+  await expect(titleField).toBeFocused();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(editor).toBeHidden();
+
   await view.getByText("world").click();
   await expect(editor).toBeFocused();
   const caretLine = () =>
     editor.evaluate(
       (ta: HTMLTextAreaElement) => ta.value.slice(0, ta.selectionStart).split("\n").length - 1,
     );
-  expect(await caretLine()).toBe(1);
+  expect(await caretLine()).toBe(0);
   await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
   await expect(page.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
 
@@ -127,7 +147,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   await page.keyboard.type("offline line");
-  await expect(editor).toHaveValue("# Hello\nworld\noffline line");
+  await expect(editor).toHaveValue("world\noffline line");
   await expect(page.getByText("Not saved — retrying")).toBeVisible({ timeout: 5000 });
   await page.getByRole("button", { name: "Done" }).click();
   await expect(editor).toBeHidden();
@@ -180,17 +200,19 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   expect(names).toContain("files/notion/bc09c2590d2502c8/pic.png");
   await expect(page.getByRole("button", { name: "Download all notes (.zip)" })).toBeEnabled();
 
-  // 9. The home-screen shortcut opens a new, empty note, ready to type.
+  // 9. The home-screen shortcut opens a new, empty note, ready to type its title.
   await page.goto("/new");
   await expect(page).toHaveURL(/\/n\/[0-9a-f-]{36}$/);
+  await expect(titleField).toHaveValue("");
   await expect(editor).toHaveValue("");
-  await expect(editor).toBeFocused();
+  await expect(titleField).toBeFocused();
 
   // 10. Sharing from another app opens the shared text as a new, saved note.
   await page.goto(
     "/share?title=Soup&text=Lentils%20and%20lemon&url=https%3A%2F%2Fexample.com%2Fsoup",
   );
-  await expect(editor).toHaveValue("# Soup\n\nLentils and lemon\n\nhttps://example.com/soup");
+  await expect(titleField).toHaveValue("Soup");
+  await expect(editor).toHaveValue("Lentils and lemon\n\nhttps://example.com/soup");
   await expect(editor).toBeVisible();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
   await page.getByRole("button", { name: "Back to list" }).click();
@@ -250,11 +272,10 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   // 13. The formatting bar and list typing: Checklist, then two items with Enter.
   await page.setViewportSize({ width: 375, height: 700 });
   await page.goto("/new");
-  await editor.click();
   const checklist = page.getByRole("button", { name: "Checklist" });
   await expect(checklist).toBeVisible();
   const bar = await page.getByRole("toolbar", { name: "Formatting" }).boundingBox();
-  const area = await editor.boundingBox();
+  const area = await page.locator(".editor-surface").boundingBox();
   expect(bar && area && bar.y >= area.y + area.height - 1).toBe(true);
   await checklist.click();
   await expect(editor).toBeFocused();
@@ -280,7 +301,8 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   // 14. Folders: move a note into a new nested folder, browse to it, start a note there.
   await page.goto("/");
   await page.locator(".note-row", { hasText: "Hello" }).click();
-  await expect(editor).toHaveValue("# Hello\nworld\noffline line");
+  await expect(titleField).toHaveValue("Hello");
+  await expect(editor).toHaveValue("world\noffline line");
   const helloUrl = `/api/notes/${page.url().split("/n/")[1]}`;
   const move = page.getByRole("dialog", { name: "Move to folder" });
   // On a touch screen the folder name field waits for a tap, so no keyboard covers the list.
@@ -305,7 +327,8 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect
     .poll(async () => (await (await page.request.get(helloUrl)).json()).path, { timeout: 5000 })
     .toBe("Work/Ideas");
-  await expect(editor).toHaveValue("# Hello\nworld\noffline line");
+  await expect(titleField).toHaveValue("Hello");
+  await expect(editor).toHaveValue("world\noffline line");
 
   await page.getByRole("button", { name: "Back to list" }).click();
   const helloRow = page.locator(".note-row", { hasText: "Hello" });
@@ -428,7 +451,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
     await page.getByRole("menuitem", { name: "Delete" }).click();
   };
   await page.locator(".note-row", { hasText: "Soup" }).click();
-  await expect(editor).toHaveValue(/^# Soup/);
+  await expect(titleField).toHaveValue("Soup");
   const soupId = page.url().split("/n/")[1];
   await deleteOpenNote();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -444,7 +467,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(fabBox.y);
   await undo.click();
   await expect(page).toHaveURL(new RegExp(`/n/${soupId}$`));
-  await expect(editor).toHaveValue(/^# Soup/);
+  await expect(titleField).toHaveValue("Soup");
   await expect(snackbar).toHaveCount(0);
   await page.getByRole("button", { name: "Back to list" }).click();
   await expect(soupTitle).toBeVisible();
@@ -456,7 +479,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   // Recently deleted: find it there, read it, restore it.
   await page.getByRole("tab", { name: "All notes" }).click();
   await page.locator(".note-row", { hasText: "Soup" }).click();
-  await expect(editor).toHaveValue(/^# Soup/);
+  await expect(titleField).toHaveValue("Soup");
   await deleteOpenNote();
   await expect(snackbar).toBeVisible();
   await expect(soupTitle).toHaveCount(0);
@@ -479,7 +502,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   await expect(page.getByRole("button", { name: "More actions" })).toHaveCount(0);
   await page.getByRole("button", { name: "Restore" }).click();
   await expect(page).toHaveURL(/\/n\/[0-9a-f-]{36}$/);
-  await expect(editor).toHaveValue(/^# Soup/);
+  await expect(titleField).toHaveValue("Soup");
   await page.getByRole("button", { name: "Back to list" }).click();
   await expect(page.locator(".note-row-title", { hasText: "Soup" })).toBeVisible();
   await page.getByRole("tab", { name: "Folders" }).click();
@@ -591,7 +614,7 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   const sectionLabels = page.locator(".list-section-label");
   await expect(sectionLabels).toHaveCount(0);
   await page.locator(".note-row", { hasText: "Hello" }).click();
-  await expect(editor).toHaveValue(/^# Hello/);
+  await expect(titleField).toHaveValue("Hello");
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Pin to top" }).click();
   await expect
@@ -671,26 +694,30 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
 
   await page.setViewportSize({ width: 1440, height: 720 });
   await page.getByRole("button", { name: "New note" }).click();
-  await expect(editor).toBeVisible();
-  const longNote = [
-    "# Desktop Scroll Check",
-    ...Array.from({ length: 40 }, (_, i) => `\nParagraph ${i + 1} to overflow desktop view.`),
-  ].join("\n");
-  await editor.fill(longNote);
+  await expect(titleField).toBeVisible();
+  await titleField.fill("Desktop Scroll Check");
+  const longBody = [
+    ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} to overflow desktop view.`),
+    "```",
+    "const codeBlockSizeCheck = true;",
+    "```",
+  ].join("\n\n");
+  await editor.fill(longBody);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 5000 });
 
   const editDetailBox = await page.locator(".pane-detail").boundingBox();
-  const textareaBox = await editor.boundingBox();
-  if (!editDetailBox || !textareaBox) throw new Error("missing editor layout boxes");
-  expect(Math.round(textareaBox.x + textareaBox.width)).toBe(
+  const surface = page.locator(".editor-surface");
+  const surfaceBox = await surface.boundingBox();
+  if (!editDetailBox || !surfaceBox) throw new Error("missing editor layout boxes");
+  expect(Math.round(surfaceBox.x + surfaceBox.width)).toBe(
     Math.round(editDetailBox.x + editDetailBox.width),
   );
-  await editor.evaluate((el) => {
+  await surface.evaluate((el) => {
     el.scrollTop = 0;
   });
   await page.mouse.move(editDetailBox.x + editDetailBox.width - 40, editDetailBox.y + 260);
   await page.mouse.wheel(0, 260);
-  await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => surface.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
   await page.getByRole("button", { name: "Done" }).click();
   await expect(view).toBeVisible();
@@ -699,6 +726,13 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   expect(Math.round(previewBox.x + previewBox.width)).toBe(
     Math.round(editDetailBox.x + editDetailBox.width),
   );
+  // Code inside pre does not shrink twice.
+  const [preFont, codeFont] = await Promise.all([
+    view.locator("pre").evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+    view.locator("pre code").evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  ]);
+  expect(codeFont).toBeCloseTo(preFont, 1);
+
   await view.evaluate((el) => {
     el.scrollTop = 0;
   });
@@ -709,4 +743,38 @@ test("full user flow with passkey, notes, search, offline retry, and re-login", 
   // Clicking in the outer blank margin keeps preview mode instead of jumping into the editor.
   await page.mouse.click(editDetailBox.x + 40, editDetailBox.y + 260);
   await expect(editor).toBeHidden();
+
+  // 22. In-app Text size in Settings scales notes without overriding html font-size,
+  // persists across reload, and keeps phone grid & FAB clearance readable.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings");
+  const defaultBodyPx = await page
+    .locator(".settings-row-title")
+    .first()
+    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  await page.getByRole("button", { name: "Large", exact: true }).click();
+  const largeBodyPx = await page
+    .locator(".settings-row-title")
+    .first()
+    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(largeBodyPx).toBeGreaterThan(defaultBodyPx + 1.5);
+  expect(await page.evaluate(() => document.documentElement.style.fontSize)).toBe("");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Large", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // On a 390px phone with Large text, the grid drops to 1 column so cards stay readable.
+  await page.getByRole("button", { name: "Back to notes" }).click();
+  await page.getByRole("button", { name: "Show as grid" }).click();
+  await expect(page.locator(".card-col")).toHaveCount(1);
+  // Last list item clears the floating New note button when scrolled to the bottom.
+  await page.getByRole("button", { name: "Show as list" }).click();
+  const listPaddingBottom = await page
+    .locator(".note-list")
+    .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
+  expect(listPaddingBottom).toBeGreaterThanOrEqual(80);
+  // Reset back to Default cleanly.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Default", exact: true }).click();
 });

@@ -171,12 +171,12 @@ export function caretTop(ta: HTMLTextAreaElement, pos: number): number {
 }
 
 /** The first line of the textarea's text that is in view. */
-export function topLine(ta: HTMLTextAreaElement): number {
+export function topLine(ta: HTMLTextAreaElement, scrollTop = ta.scrollTop): number {
   let lo = 0;
   let hi = lineOf(ta.value, ta.value.length);
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (caretTop(ta, lineStart(ta.value, mid)) <= ta.scrollTop) lo = mid;
+    if (caretTop(ta, lineStart(ta.value, mid)) <= scrollTop) lo = mid;
     else hi = mid - 1;
   }
   return lo;

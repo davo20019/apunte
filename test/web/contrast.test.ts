@@ -64,19 +64,17 @@ describe("contrast", () => {
     expect(css).toMatch(/\.snackbar-action \{[^}]*color: #4da3ff;/);
   });
 
-  it("no text is set in the faint --subtle colour", () => {
-    // --subtle is kept for icons, borders and placeholders.
+  it("no text, placeholder, or interactive icon is set in the faint --subtle colour", () => {
     const rules = css.match(/[^{}]+\{[^}]*color: var\(--subtle\)[^}]*\}/g) ?? [];
-    const selectors = rules.map((r) => r.slice(0, r.indexOf("{")).trim());
-    expect(selectors.sort()).toEqual(
-      [
-        ".editor-textarea::placeholder",
-        ".folder-chevron",
-        ".folder-disclosure",
-        ".input::placeholder",
-        ".search-icon",
-        ".search-input::placeholder",
-      ].sort(),
-    );
+    expect(rules).toEqual([]);
+  });
+
+  it("all placeholders use readable --muted with full opacity", () => {
+    const rules = css.match(/[^{}]+::placeholder\s*\{[^}]*\}/g) ?? [];
+    expect(rules.length).toBeGreaterThanOrEqual(4);
+    for (const rule of rules) {
+      expect(rule).toContain("color: var(--muted);");
+      expect(rule).toContain("opacity: 1;");
+    }
   });
 });

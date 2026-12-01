@@ -101,7 +101,7 @@ export function MoveDialog({ current, onPick, onClose }: MoveDialogProps) {
               type="button"
               class="move-row"
               aria-current={row.path === current ? "true" : undefined}
-              style={row.depth ? { paddingInlineStart: `${12 + row.depth * 20}px` } : undefined}
+              style={row.depth ? ({ "--depth": row.depth } as Record<string, number>) : undefined}
               onClick={() => pick(row.path)}
             >
               {row.isNew ? <IconPlus size={18} /> : <IconFolder size={18} />}
